@@ -9,7 +9,7 @@ import { parseStatus, parseNumstat, parseUnifiedDiff, summarizeChecks, changes, 
 function repo() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shed-git-')));
   const g = (...args) => execFileSync('git', args, { cwd:dir, encoding:'utf8' });
-  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'test@example.com'); g('config', 'user.name', 'Test');
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'test@example.com'); g('config', 'user.name', 'Test'); g('config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(dir, 'app.js'), 'one\ntwo\nthree\n');
   fs.writeFileSync(path.join(dir, 'old name.txt'), 'kept\n');
   fs.writeFileSync(path.join(dir, 'gone.txt'), 'bye\n');

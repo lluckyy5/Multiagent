@@ -15,3 +15,11 @@ export function fakeCli(bin, name, script) {
 export const testPath = (...dirs) => [...dirs, ...(windows ? [process.env.PATH] : ['/usr/bin', '/bin'])].join(path.delimiter);
 // A path inside a shell script or a JSON string in one.
 export const posix = file => file.replaceAll('\\', '/');
+// Windows refuses to delete a folder while a program that a test started still stands in it. This waits for that program
+// (the longest one sleeps 4 seconds), and then only warns: an error here would hide what the test itself found.
+export async function removeDir(dir) {
+  for (let tries = 0; ; tries++) {
+    try { return fs.rmSync(dir, { recursive:true, force:true }); }
+    catch (error) { if (tries >= 40) return console.warn(`Left behind: ${error.message}`); await new Promise(done => setTimeout(done, 250)); }
+  }
+}

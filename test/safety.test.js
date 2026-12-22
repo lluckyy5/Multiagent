@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
-import { fakeCli, testPath } from './fake-cli.js';
+import { fakeCli, testPath, removeDir } from './fake-cli.js';
 
 // What must never happen to a person's files, messages and sign-in, each tried against a real server.
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding:'utf8', stdio:['ignore', 'pipe', 'ignore'] });
@@ -34,7 +34,7 @@ async function shed(t, prepare) {
   const made = prepare({ dir, home, data, session });
   const port = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
   const server = spawn(process.execPath, ['server/index.js'], { cwd:path.resolve('.'), windowsHide:true, stdio:'ignore', env:{ ...process.env, HOME:home, USERPROFILE:home, PATH:testPath(bin), LAYA_DATA_DIR:data, LAYA_TOKEN:'safety-secret', SHED_LAYA:'0', LAYA_HEADLESS_CLAUDE:'1', PORT:String(port) } });
-  t.after(async () => { server.kill(); await pause(300); fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:200 }); });
+  t.after(async () => { server.kill(); await pause(300); await removeDir(dir); });
   const call = async (url, body, headers = {}) => {
     const res = await fetch(`http://127.0.0.1:${port}${url}`, { method:body ? 'POST' : 'GET', headers:{ Authorization:'Bearer safety-secret', 'Content-Type':'application/json', ...headers }, body:body && JSON.stringify(body) });
     return { ...(await res.json()), status:res.status };

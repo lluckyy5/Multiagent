@@ -9,14 +9,14 @@ import { captureCheckpoint, revertToCheckpoint, checkpointChanges, checkpointFil
 import { queueStore, planModePrompt, steerPrompt } from '../server/queue.js';
 import { discoverScripts, runProjectScript } from '../server/scripts.js';
 import { sessionWorktree, commitAll, branchChanges, branchFileDiff } from '../server/git.js';
-import { fakeCli, testPath, posix } from './fake-cli.js';
+import { fakeCli, testPath, posix, removeDir } from './fake-cli.js';
 
 function gitRepo() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shed-turn-repo-')));
   const g = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
   g('init', '-q', '-b', 'main');
   g('config', 'user.email', 'dev@example.com');
-  g('config', 'user.name', 'Dev');
+  g('config', 'user.name', 'Dev'); g('config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(dir, 'app.js'), 'export const step = 0;\n');
   g('add', '-A');
   g('commit', '-q', '-m', 'Initial commit');
@@ -284,6 +284,6 @@ esac
     assert.equal(qAfter.data.items.length, 0);
   } finally {
     child.kill('SIGTERM');
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeDir(dir);
   }
 });

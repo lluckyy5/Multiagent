@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
-import { fakeCli, testPath, posix } from './fake-cli.js';
+import { fakeCli, testPath, posix, removeDir } from './fake-cli.js';
 
 // Latency budgets for what a phone does all day: open the app, poll the lists, open a session, review its changes and
 // ship them. A fixture PC with 300 sessions and a git project with real changes, served by a real Shed process.
@@ -121,7 +121,7 @@ test('everything a phone does stays inside its latency budget', async t => {
     assert.match(fs.readFileSync(path.join(fx.dir, 'pr-args'), 'utf8'), /Done: I changed/, 'the description defaults to the agent\'s last reply');
   } finally {
     child.kill('SIGTERM');
-    fs.rmSync(fx.dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 });
+    await removeDir(fx.dir);
   }
 
   const rows = results.map(r => r.once !== undefined

@@ -11,7 +11,7 @@ function gitRepo() {
   const g = (...args) => execFileSync('git', args, { cwd:dir, encoding:'utf8' });
   g('init', '-q', '-b', 'main');
   g('config', 'user.email', 'test@example.com');
-  g('config', 'user.name', 'Test');
+  g('config', 'user.name', 'Test'); g('config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n.env\n');
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"demo"}\n');
   g('add', '-A');

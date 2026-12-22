@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { cleanupSuggestions } from '../server/cleanup.js';
-import { fakeCli, testPath, posix } from './fake-cli.js';
+import { fakeCli, testPath, posix, removeDir } from './fake-cli.js';
 
 const now = Date.parse('2026-11-02T12:00:00Z');
 const hoursAgo = h => new Date(now - h * 3600 * 1000).toISOString();
@@ -90,6 +90,6 @@ test('sessions are ordered by their last message, and cleared ones stay cleared 
     assert.equal(sessions.filter(s => s.hidden).length, 0);
   } finally {
     child.kill('SIGTERM');
-    fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 });
+    await removeDir(dir);
   }
 });

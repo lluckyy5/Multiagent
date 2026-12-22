@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { fakeCli, testPath, posix } from './fake-cli.js';
+import { fakeCli, testPath, posix, removeDir } from './fake-cli.js';
 
 async function freePort() {
   const server = net.createServer();
@@ -322,6 +322,6 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.match(agyAppArgs, /Expand on idea two/);
   } finally {
     child.kill('SIGTERM');
-    fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 }); // the server may still be writing as it exits
+    await removeDir(dir); // the server may still be writing as it exits
   }
 });

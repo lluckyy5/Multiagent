@@ -6,7 +6,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
 import { compareStore, compareSummary, buildReviewPrompt } from '../server/compare.js';
-import { fakeCli, testPath, posix } from './fake-cli.js';
+import { fakeCli, testPath, posix, removeDir } from './fake-cli.js';
 
 async function freePort() {
   const server = net.createServer();
@@ -83,7 +83,7 @@ test('end-to-end: compare fan-out, winner pick with worktree cleanup, cross-harn
 
   // Seed a git repo with an existing Codex session so Shed knows the project
   const g = (...args) => execFileSync('git', args, { cwd:project, encoding:'utf8' });
-  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'dev@example.com'); g('config', 'user.name', 'Dev');
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'dev@example.com'); g('config', 'user.name', 'Dev'); g('config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(project, 'index.js'), 'export const v = 1;\n');
   g('add', '-A'); g('commit', '-q', '-m', 'init');
 
@@ -199,7 +199,6 @@ exit 1
     assert.equal(rev.data.task.cwd, project, 'review runs in the exact checkout being reviewed');
   } finally {
     child.kill('SIGTERM');
-    // A folder still held for a moment must not hide what the test found.
-    try { fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 }); } catch {}
+    await removeDir(dir);
   }
 });
