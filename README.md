@@ -1,8 +1,8 @@
-# Shed for Windows
+# Multiagent
 
-Control the coding agents on your Windows PC from your phone.
+Control the coding agents on your Windows PC from your phone. The app is named **Shed for Windows**.
 
-This is a Windows version of [Shed](https://github.com/IAmUnbounded/shed) by IAmUnbounded (commit `298ba86`, MIT licence). The architecture is the same. The Mac parts are replaced with Windows parts.
+This is an unofficial Windows version of [Shed](https://github.com/IAmUnbounded/shed) by IAmUnbounded (commit `298ba86`, MIT licence). The architecture is the same. The Mac parts are replaced with Windows parts.
 
 Shed shows the sessions of Claude Code, Codex, Gemini, Pi, OpenCode and Antigravity. You can send a message, answer a question, look at the changes, and open a pull request. The agents run in normal windows on the PC, so you can continue there at any time.
 
@@ -11,8 +11,8 @@ Shed shows the sessions of Claude Code, Codex, Gemini, Pi, OpenCode and Antigrav
 You need Windows 10 (version 1809 or newer) or Windows 11. You do not need administrator rights for Shed itself.
 
 ```powershell
-git clone https://github.com/<you>/<repository> shed
-cd shed
+git clone https://github.com/lluckyy5/Multiagent.git
+cd Multiagent
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
@@ -110,6 +110,20 @@ The PC must be on and awake.
 | `SHED_REMOTE_MODE` | auto | auto, tailscale, cloudflare, quick, custom, off |
 
 The installer writes `PORT` and `SHED_LAYA` to `.jev-data\service.json`. Logs are in `.jev-data\server.log` and `.jev-data\tunnel.log`.
+
+## Private data
+
+This repository contains only source code. Shed writes private data on your PC when it runs. `.gitignore` keeps these files out of Git:
+
+- `.jev-data\` has the password hash, device keys, push keys, tunnel token, messages and logs.
+- `.laya-token` has the master token.
+- `.shed\` has files that you sent from the phone.
+
+Do not force these files into a commit with `git add -f`.
+
+## Status
+
+Shed runs on Windows Node.js in Wine, with a stand-in for Claude. Tests on real Windows with real agents are not complete.
 
 ## Tests
 
