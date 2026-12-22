@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const harnesses = ['codex', 'claude', 'gemini', 'pi', 'opencode', 'antigravity'];
-export const cliCommands = { codex:'codex', claude:'claude', gemini:'gemini', pi:'pi', opencode:'opencode', antigravity:'agy' };
+export const harnesses = ['codex', 'claude', 'gemini', 'pi', 'opencode', 'antigravity', 'kimi'];
+export const cliCommands = { codex:'codex', claude:'claude', gemini:'gemini', pi:'pi', opencode:'opencode', antigravity:'agy', kimi:'kimi' };
 export const cliCommand = name => cliCommands[name] || name;
 // Homebrew's `agy` wrapper execs the `antigravity` binary, so ps reports `antigravity` while direct installs/mocks may report `agy`.
 export const cliProcessNames = name => name === 'antigravity' ? ['agy', 'antigravity'] : [cliCommand(name)];
@@ -129,7 +129,24 @@ function codexDefaults(home = os.homedir()) {
   return { models:(preferred.length >= 2 ? preferred : models.slice(0, 6)), defaultModel:configured };
 }
 
+// Signing in writes the models of the Kimi plan into config.toml, each as [models."<id>"]. Only K3 starts switched on, so
+// Laya never picks one that uses the plan twice as fast; turn others on in Settings.
+export const kimiHome = (home = os.homedir()) => process.env.KIMI_CODE_HOME || path.join(home, '.kimi-code');
+function kimiDefaults(home) {
+  let text = '';
+  try { text = fs.readFileSync(path.join(kimiHome(home), 'config.toml'), 'utf8'); } catch {}
+  const models = [...text.matchAll(/^\[models\.(?:"([^"\n]+)"|([\w-]+))\]((?:(?!^\[)[\s\S])*)/gm)].map(([, quoted, bare, rest]) => {
+    const id = quoted || bare;
+    return { id, label:rest.match(/^display_name\s*=\s*"([^"]+)"/m)?.[1] || id, description:'', enabled:true };
+  }).slice(0, 24);
+  const K3 = 'kimi-code/k3';
+  if (!models.length) models.push({ id:K3, label:'K3', description:'', enabled:true });
+  const hasK3 = models.some(m => m.id === K3);
+  return { models:models.map(m => ({ ...m, enabled:!hasK3 || m.id === K3 })), defaultModel:hasK3 ? K3 : '' };
+}
+
 export function defaultModelConfig(harness, home = os.homedir()) {
+  if (harness === 'kimi') return kimiDefaults(home);
   if (harness === 'codex') return codexDefaults(home);
   if (harness === 'antigravity') {
     const models = antigravityModels();

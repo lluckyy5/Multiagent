@@ -86,6 +86,7 @@ img.brand-mark { background: none; image-rendering: pixelated; }
 .harness-symbol.pi { background: #e8e3d8; color: #7a704e; }
 .harness-symbol.opencode { background: #dfe8e8; color: #497678; }
 .harness-symbol.antigravity { background: #dce9f5; color: #2b649a; }
+.harness-symbol.kimi { background: #e1e3e8; color: #20242c; }
 .harness-row .health-ready { color: var(--green); }
 .harness-row .health-needs_auth, .harness-row .health-offline { color: var(--accent); }
 .harness-row .health-checking, .harness-row .health-unknown { color: var(--quiet); }

@@ -4,6 +4,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { liveSessionStates } from './live.js';
 import { runCommandSync } from './platform.js';
+import { kimiHome } from './models.js';
 
 let DatabaseSync = null;
 try { ({ DatabaseSync } = await import('node:sqlite')); } catch {}
@@ -14,6 +15,7 @@ const roots = {
   claude: path.join(home, '.claude', 'projects'),
   gemini: path.join(home, '.gemini', 'tmp'),
   pi: path.join(home, '.pi', 'agent', 'sessions'),
+  kimi: path.join(kimiHome(home), 'sessions'),
   antigravity: [
     path.join(home, '.gemini', 'antigravity'),
     path.join(home, '.gemini', 'antigravity-cli'),
@@ -166,6 +168,20 @@ function piRecord(file) {
   const id = meta.id || path.basename(file, '.jsonl').match(/[0-9a-f]{8}-[0-9a-f-]{27,}/)?.[0];
   if (!id) return null;
   return { id:`pi:${id}`, nativeId:id, harness:'pi', title:clean(prompts[0]) || 'Untitled Pi session', lastPrompt:clean(recent.at(-1), 260), cwd:meta.cwd || '', currentModel:lastModel(tail), updatedAt:lastActivity(tailRows, stat), replied:answeredIn(lines, stat, x => x.type === 'message' && x.message?.role === 'assistant'), file, source:'desktop' };
+}
+
+// Kimi keeps sessions/<project>/<id>/state.json (title, folder) and agents/main/wire.jsonl (everything that happened).
+const kimiPrompt = row => row.type === 'context.append_message' && row.message?.role === 'user' && row.message.origin?.kind === 'user' ? contentText(row.message.content) : '';
+const kimiReply = row => row.type === 'context.append_loop_event' && row.event?.type === 'content.part' && row.event.part?.type === 'text' ? row.event.part.text : '';
+function kimiRecord(file) {
+  const stat = fs.statSync(file), dir = path.resolve(file, '../../..');
+  const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+  if (state.archived) return null;
+  const head = sliceFile(file, HEAD_BYTES), tail = sliceFile(file, 128 * 1024, true);
+  const lines = jsonLines(head), tailRows = jsonLines(tail), id = state.id || path.basename(dir);
+  const last = tailRows.findLast(row => Number.isFinite(row.time))?.time || stat.mtimeMs;
+  const model = [...`${head}\n${tail}`.matchAll(/"modelAlias"\s*:\s*"([^"]{1,100})"/g)].at(-1)?.[1] || '';
+  return { id:`kimi:${id}`, nativeId:id, harness:'kimi', title:clean(state.title || lines.map(kimiPrompt).find(Boolean)) || 'Untitled Kimi session', lastPrompt:clean(state.lastPrompt || tailRows.map(kimiPrompt).findLast(Boolean), 260), cwd:state.cwd ? path.normalize(state.cwd) : '', currentModel:model, updatedAt:new Date(Math.min(last, stat.mtimeMs)).toISOString(), replied:answeredIn(lines, stat, row => Boolean(kimiReply(row))), file, source:'desktop' };
 }
 
 // Asking the OpenCode CLI for its sessions takes about half a second, so its list is reused for a minute.
@@ -354,6 +370,7 @@ export function discoverSessions() {
     ...walk(roots.claude, f => f.endsWith('.jsonl') && !/[\\/]subagents[\\/]/.test(f), 3).map(file => [file, claudeRecord]),
     ...walk(roots.gemini, f => f.endsWith('.json') && /[\\/]chats[\\/]/.test(f), 4).map(file => [file, geminiRecord]),
     ...walk(roots.pi, f => f.endsWith('.jsonl'), 3).map(file => [file, piRecord]),
+    ...walk(roots.kimi, f => /[\\/]agents[\\/]main[\\/]wire\.jsonl$/.test(f), 5).map(file => [file, kimiRecord]),
   ];
   const sessions = [];
   for (const [file, parse] of inputs) {
@@ -424,6 +441,10 @@ export function sessionMessages(session) {
     if (session.harness === 'claude' && ['user', 'assistant'].includes(row.type) && !row.isSidechain) {
       const raw = contentText(row.message?.content), text = displayText(raw);
       if (text && !(row.type === 'user' && !isUsefulPrompt(raw))) messages.push({ role: row.type, text, at: row.timestamp });
+    }
+    if (session.harness === 'kimi') {
+      const asked = kimiPrompt(row), text = displayText(asked || kimiReply(row));
+      if (text) messages.push({ role:asked ? 'user' : 'assistant', text, at:row.time });
     }
     if (session.harness === 'pi' && row.type === 'message' && ['user', 'assistant'].includes(row.message?.role)) {
       const text = displayText(contentText(row.message.content));

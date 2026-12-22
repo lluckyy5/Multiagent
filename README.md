@@ -4,7 +4,7 @@ Control the coding agents on your Windows PC from your phone. The app is named *
 
 This is an unofficial Windows version of [Shed](https://github.com/IAmUnbounded/shed) by IAmUnbounded (commit `298ba86`, MIT licence). The architecture is the same. The Mac parts are replaced with Windows parts.
 
-Shed shows the sessions of Claude Code, Codex, Gemini, Pi, OpenCode and Antigravity. You can send a message, answer a question, look at the changes, and open a pull request. The agents run in normal windows on the PC, so you can continue there at any time.
+Shed shows the sessions of Claude Code, Codex, Gemini, Pi, OpenCode, Antigravity and Kimi. You can send a message, answer a question, look at the changes, and open a pull request. The agents run in normal windows on the PC, so you can continue there at any time.
 
 ## Install
 

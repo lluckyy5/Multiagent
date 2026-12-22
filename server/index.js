@@ -14,7 +14,7 @@ import { exchangeStore, exchangeSummary, refusal, depthFor, messagePrompt, intro
 import { rankSessions, autoRoutePrefs, routableHarnesses } from './router.js';
 import { decideRoute, decideFollowup, decideModel, probeLaya, getLaya, layaStatus } from './laya.js';
 import { harnesses, cliCommand, cliProcessNames, modelConfig, validateModelConfig, offeredModels } from './models.js';
-import { harnessHealth, refreshHarnessHealth } from './health.js';
+import { harnessHealth, refreshHarnessHealth, healthFor } from './health.js';
 import { initPush, pushPublicKey, subscribe, unsubscribe, notify, isSubscribed, pushCount } from './notify.js';
 import { listArtifacts, resolveInside, sendFile } from './files.js';
 import { repoRoot, changes as gitChanges, fileDiff, branchChanges, branchFileDiff, commitAll, discardFile, push as gitPush, pullRequest, createPullRequest, failedCheckLogs, sessionWorktree, listWorktrees, removeWorktree, mergeWorktree, listIssues } from './git.js';
@@ -439,7 +439,7 @@ setInterval(() => { try { refreshLiveStatus(); } catch (error) { console.error(`
 // Runs whether or not anyone has Shed open: keeps task progress current and sends push notifications for
 // finished tasks and for agents that start waiting on a permission prompt.
 const seen = { tasks:null, asking:null, at:0 };
-const label = { claude:'Claude', codex:'Codex', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity' };
+const label = { claude:'Claude', codex:'Codex', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity', kimi:'Kimi' };
 const notifyPrefs = () => ({ finished:true, asking:true, ...(settings.notify || {}) });
 function firstLine(text) { return String(text || '').replace(/[#*`>_]/g, '').split('\n').map(l => l.trim()).find(Boolean)?.slice(0, 140) || ''; }
 async function watchAndNotify() {
@@ -531,7 +531,7 @@ function autoWorkspace(prompt, preview) {
 }
 async function routeInput(input, preview = false) {
   const cachedHealth = harnessHealth();
-  const health = Object.keys(cachedHealth || {}).length ? cachedHealth : await checkHealth();
+  const health = healthFor(Object.keys(cachedHealth || {}).length ? cachedHealth : await checkHealth(), input.skipPermissions);
   if (Object.keys(cachedHealth || {}).length) checkHealth().catch(() => {});
   const healthyHarnesses = Object.entries(health).filter(([, status]) => status.state === 'ready').map(([name]) => name);
   if (input.harness && input.harness !== 'auto' && !healthyHarnesses.includes(input.harness)) throw new Error(health[input.harness]?.detail || `${input.harness} is not ready.`);
@@ -978,7 +978,7 @@ function queueCodexTask(task, session) {
 
 // Sign-in runs each CLI's own login flow in a Terminal window on the PC; the drawer mirrors it so it can be followed from a phone.
 const CONTROL_KEYS = ['\u0003', '\u001b[Z', '1', '2', '3', 'y', 'n', ''];
-const loginCommands = { codex:['codex', 'login'], claude:['claude', 'auth', 'login'], gemini:['gemini'], opencode:['opencode', 'auth', 'login'], pi:['pi'], antigravity:['agy'] };
+const loginCommands = { codex:['codex', 'login'], claude:['claude', 'auth', 'login'], gemini:['gemini'], opencode:['opencode', 'auth', 'login'], pi:['pi'], antigravity:['agy'], kimi:['kimi', 'login'] };
 const loginTerminals = new Map();
 // A terminal reading for the phone: the screen text plus, when the agent is asking, the options it offers.
 function terminalReading(tty, text) { return { tty, text, menu:parseMenu(text.split('\n').slice(-40).join('\n')) }; }
@@ -1085,6 +1085,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
     model:modelDecision.model, modelReason:modelDecision.reason, modelSource:modelDecision.source, modelFallbackReason:modelDecision.fallbackReason || '', cwd, output: '', error: '',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     ...(attachments.length ? { attachments, agentPrompt } : {}),
+    ...(harness === 'kimi' ? { permissions:'skip' } : {}),
   };
   tasks.unshift(task); saveTasks();
   // Codex open in the desktop app (no terminal) takes queued messages; everything else runs in a visible Terminal.
@@ -1102,6 +1103,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
     if (harness === 'codex') return resumeSession ? ['exec', 'resume', '--json', '--skip-git-repo-check', ...modelArgs, resumeSession.nativeId, '-'] : ['exec', '--json', '--skip-git-repo-check', ...modelArgs, '-C', cwd, '-'];
     if (harness === 'claude') return ['-p', promptText, '--output-format', 'stream-json', '--verbose', ...(mode === 'plan' ? ['--permission-mode', 'plan'] : []), ...modelArgs, ...(resumeSession ? ['--resume', resumeSession.nativeId] : [])];
     if (harness === 'gemini') return ['-p', promptText, '-o', 'stream-json', ...modelArgs, ...(resumeSession ? ['--resume', resumeSession.nativeId] : [])];
+    if (harness === 'kimi') return [`--prompt=${promptText}`, '--output-format', 'stream-json', ...modelArgs, ...(resumeSession ? ['--session', resumeSession.nativeId] : [])];
     if (harness === 'pi') return ['-p', '--mode', 'json', ...modelArgs, ...(resumeSession ? ['--session', resumeSession.file] : []), promptText];
     if (harness === 'antigravity') {
       trustShedWorkspace('antigravity', cwd);
@@ -1116,7 +1118,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
     catch (error) { updateTask(task, { status:'failed', error:error.message, updatedAt:new Date().toISOString() }); return; }
     active.set(task.id, child);
     if (harness === 'codex') child.stdin.end(promptText); else child.stdin.end();
-    let pending = '';
+    let pending = '', progress = '';
     let agStreamed = '';
     let agResultStatus = '';
     function acceptLine(line) {
@@ -1146,6 +1148,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
       if (item.sessionID && !task.sessionId) task.sessionId = `${harness}:${item.sessionID}`;
       const message = item.type === 'item.completed' && item.item?.type === 'agent_message' ? item.item.text :
         item.type === 'message' && (item.role === 'assistant' || item.message?.role === 'assistant') ? (item.content || item.message?.content) :
+        harness === 'kimi' && item.role === 'assistant' ? item.content :
         item.type === 'result' ? (item.result || item.content) :
         item.type === 'message_end' && item.message?.role === 'assistant' ? item.message.content?.map?.(part => part.text || '').join(' ') :
         item.type === 'text' ? item.part?.text : null;
@@ -1162,6 +1165,8 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
       saveTasks();
     });
     child.stderr.on('data', chunk => {
+      // Kimi writes its thinking and progress here. It is an error only if the run fails.
+      if (harness === 'kimi') { progress = (progress + chunk).slice(-4000); return; }
       task.error = (task.error + chunk).slice(-12000);
       task.updatedAt = new Date().toISOString();
       saveTasks();
@@ -1169,6 +1174,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
     child.on('error', err => { updateTask(task, { status: 'failed', error: err.message, updatedAt: new Date().toISOString() }); active.delete(task.id); });
     child.on('close', code => {
       if (pending.trim()) acceptLine(pending);
+      if (harness === 'kimi' && code !== 0 && task.status !== 'cancelling') task.error = (task.error + progress).trim();
       if (harness === 'codex' && resumeSession && task.status !== 'cancelling' && code !== 0 && /already has an active writer|thread-store conflict/i.test(task.error)) {
         active.delete(task.id);
         queueCodexTask(task, resumeSession);
@@ -1626,9 +1632,9 @@ const server = http.createServer(async (req, res) => {
       if (!prompt || prompt.length > 20000) return send(res, 400, { error:'Prompt must be between 1 and 20,000 characters.' });
       const chosen = [...new Set((Array.isArray(input.harnesses) ? input.harnesses : []).filter(h => harnesses.includes(h)))].slice(0, 4);
       if (chosen.length < 2) return send(res, 400, { error:'Pick at least 2 harnesses to compare.' });
-      const health = Object.keys(harnessHealth() || {}).length ? harnessHealth() : await checkHealth();
+      const health = healthFor(Object.keys(harnessHealth() || {}).length ? harnessHealth() : await checkHealth(), input.skipPermissions);
       const notReady = chosen.filter(h => health[h]?.state !== 'ready');
-      if (notReady.length) return send(res, 400, { error:`Not ready: ${notReady.join(', ')}.` });
+      if (notReady.length) return send(res, 400, { error:health[notReady[0]]?.state === 'needs_permission' ? health[notReady[0]].detail : `Not ready: ${notReady.join(', ')}.` });
       const attachmentIds = Array.isArray(input.attachments) ? input.attachments.filter(id => typeof id === 'string' && UPLOAD_ID.test(id)).slice(0, 10) : [];
       const baseCwdInput = typeof input.cwd === 'string' && sessions().some(s => s.cwd === input.cwd) ? input.cwd : '';
       let baseCwd = baseCwdInput;
@@ -1681,11 +1687,11 @@ const server = http.createServer(async (req, res) => {
       if (!author) return send(res, 404, { error:'Session not found.' });
       if (!author.cwd || !fs.existsSync(author.cwd)) return send(res, 404, { error:'This session has no project folder on the PC.' });
       const input = await body(req);
-      const health = Object.keys(harnessHealth() || {}).length ? harnessHealth() : await checkHealth();
+      const health = healthFor(Object.keys(harnessHealth() || {}).length ? harnessHealth() : await checkHealth(), input.skipPermissions);
       const ready = Object.entries(health).filter(([, st]) => st.state === 'ready').map(([name]) => name);
       const requested = typeof input.harness === 'string' && input.harness && input.harness !== 'auto' ? input.harness : '';
       const targetHarness = requested || ready.find(h => h !== author.harness) || ready[0];
-      if (!targetHarness || !ready.includes(targetHarness)) return send(res, 400, { error:requested ? `${requested} is not ready.` : 'No ready harness available to run a review.' });
+      if (!targetHarness || !ready.includes(targetHarness)) return send(res, 400, { error:requested ? health[requested]?.detail || `${requested} is not ready.` : 'No ready harness available to run a review.' });
       const st = await gitChanges(author.cwd).catch(() => ({ repo:false, files:[] }));
       const canAskAuthor = author.liveState !== 'history' && TALKERS.includes(author.harness) && TALKERS.includes(targetHarness);
       const reviewText = buildReviewPrompt({ authorSession:author, branch:st.branch || '', files:st.files || [], focus:String(input.focus || '').slice(0, 2000), shedCli, canAskAuthor });
@@ -1810,11 +1816,11 @@ const server = http.createServer(async (req, res) => {
         let prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
         let mode = input.mode === 'plan' ? 'plan' : 'build';
         let modelChoice = typeof input.model === 'string' ? input.model : '';
-        let attachments = [];
+        let attachments = [], allowed = false;
         if (input.queueId) {
           const promoted = queue.takeById(String(input.queueId));
           if (!promoted) return send(res, 404, { error:'Queued message is no longer pending.' });
-          prompt = promoted.prompt; mode = promoted.mode || 'build'; modelChoice = promoted.model || ''; attachments = promoted.attachments || [];
+          prompt = promoted.prompt; mode = promoted.mode || 'build'; modelChoice = promoted.model || ''; attachments = promoted.attachments || []; allowed = Boolean(promoted.skipPermissions);
           broadcast('queue', { sessionId:sid });
         }
         if (!prompt || prompt.length > 20000) return send(res, 400, { error:'Write a steering message first.' });
@@ -1833,7 +1839,9 @@ const server = http.createServer(async (req, res) => {
         } else if (session.liveState === 'working' && session.harness === 'codex' && !session.tty) {
           await interruptCodexThread(session.nativeId).catch(() => {});
         }
-        const { input:planned, route, cwd, model } = await planTask({ prompt, agentPrompt:mode === 'plan' ? planModePrompt(prompt) : steerPrompt(prompt), mode, sessionId:sid, followup:'stay', harness:'auto', model:modelChoice, newSession:false, attachments, attachmentPaths:[] });
+        const { input:planned, route, cwd, model } = await planTask({ prompt, agentPrompt:mode === 'plan' ? planModePrompt(prompt) : steerPrompt(prompt), mode, sessionId:sid, followup:'stay', harness:'auto', model:modelChoice, newSession:false, attachments, attachmentPaths:[],
+          // Kimi has one way to run. Steering keeps the permission that its running turn or the queued message was sent with.
+          skipPermissions:session.harness === 'kimi' && (allowed || runningTask?.permissions === 'skip') });
         const targetCwd = route.session?.cwd || cwd;
         if (mode !== 'plan' && targetCwd) {
           const cp = await captureCheckpoint(targetCwd, { sessionId:sid, label:`Before steer: ${titleFor(prompt)}`, kind:'pre-turn' }).catch(() => null);

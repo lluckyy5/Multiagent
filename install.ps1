@@ -33,7 +33,7 @@ Need 'node' 'OpenJS.NodeJS.LTS' 'Node.js'
 if ([int](node -p 'process.versions.node.split(`.`)[0]') -lt 20) { Stop-Install 'Node.js 20 or newer is needed. Run: winget upgrade OpenJS.NodeJS.LTS' }
 if (-not (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'cloudflared\cloudflared.exe'))) { Need 'cloudflared' 'Cloudflare.cloudflared' 'cloudflared' }
 
-$found = 'claude', 'codex', 'gemini', 'opencode', 'pi', 'agy' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+$found = 'claude', 'codex', 'gemini', 'opencode', 'pi', 'agy', 'kimi' | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
 if ($found) { Write-Host "  Found agents: $($found -join ', ')" } else { Write-Host '  No coding agents found yet. Install Claude Code or Codex and Shed picks them up.' }
 
 $node = (Get-Command node).Source

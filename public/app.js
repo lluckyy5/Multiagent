@@ -7,7 +7,7 @@ state.v = {}; // last version of each polled resource
 state.sessionLimit = 60;
 // A 32-bit FNV-1a fingerprint: enough to tell "same HTML as last time" without storing the HTML a second time.
 function fingerprint(text) { let h = 0x811c9dc5; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); } return `${h >>> 0}:${text.length}`; }
-const harnessNames = { codex:'Codex', claude:'Claude Code', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity' };
+const harnessNames = { codex:'Codex', claude:'Claude Code', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity', kimi:'Kimi' };
 const modelState = { configs:{}, draft:null };
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -57,7 +57,7 @@ async function api(url, options = {}) {
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { data });
   return data;
 }
-function symbol(harness) { return `<span class="harness-symbol ${escapeHtml(harness)}">${({codex:'◇',claude:'✳',gemini:'✦',pi:'π',opencode:'◎',antigravity:'▲'})[harness] || '?'}</span>`; }
+function symbol(harness) { return `<span class="harness-symbol ${escapeHtml(harness)}">${({codex:'◇',claude:'✳',gemini:'✦',pi:'π',opencode:'◎',antigravity:'▲',kimi:'K'})[harness] || '?'}</span>`; }
 function showFeedback(message) { const el = $('#feedback'); el.textContent = message; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 6000); }
 const pairCode = (() => { const match = location.hash.match(/^#pair=([\w-]{10,})$/); if (match) history.replaceState(null, '', location.pathname + location.search); return match?.[1] || ''; })();
 let waitTimer = null;
@@ -290,6 +290,18 @@ const agentSprites = {
     '................',
     '.....GG..GG.....',
     '......GGGG......'] },
+  kimi: { colors:{ B:'#20242c', E:'#ffffff', G:'#4c8df6' }, rows:[
+    '...........GG...',
+    '....BBBBBB.GG...',
+    '..BBBBBBBBBB....',
+    '.BBBBBBBBBBBB...',
+    '.BBBEBBBBEBBB...',
+    '.BBBEBBBBEBBB...',
+    '.BBBBBBBBBBBB...',
+    '.BBBBBBBBBBBB...',
+    '..BBBBBBBBBB....',
+    '...BB....BB.....',
+    '................'] },
 };
 // Merges each row's runs of one color into a single rect so a sprite is a few dozen elements, not hundreds.
 function pixelRects(rows, colors, x0, y0, eyeClass) {
@@ -1414,7 +1426,7 @@ $('#harness-list').addEventListener('click', e => {
   composer.classList.remove('flash'); void composer.offsetWidth; composer.classList.add('flash');
   $('#prompt').focus({ preventScroll:true });
 });
-function toggleSkipPermissions() { $('#skip-wrap').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity'].includes($('#harness-select').value)); }
+function toggleSkipPermissions() { $('#skip-wrap').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity', 'kimi'].includes($('#harness-select').value)); }
 $('#harness-select').addEventListener('change', () => { renderModelChoices(); toggleSkipPermissions(); previewRoute(); }); $('#model-select').addEventListener('change', previewRoute); $('#project-select').addEventListener('change', () => { toggleNewWorkspace(); previewRoute(); }); $('#new-workspace').addEventListener('input', previewRoute);
 $('#send-button').addEventListener('click', () => sendTask($('#prompt').value));
 $('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendTask($('#prompt').value); } });
@@ -1587,7 +1599,7 @@ function syncPhoneModel() {
   setOptions(picker, '<option value="">✦ Model</option>' + (harness === 'auto' ? '' : modelOptions(harness)));
   picker.value = [...picker.options].some(o => o.value === current) ? current : '';
   picker.classList.toggle('hidden', picker.options.length < 2);
-  $('#phone-perms').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity'].includes(harness));
+  $('#phone-perms').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity', 'kimi'].includes(harness));
 }
 $('#phone-harness').addEventListener('change', syncPhoneModel);
 async function sendPhoneMessage() {

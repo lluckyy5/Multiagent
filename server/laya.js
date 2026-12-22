@@ -47,6 +47,7 @@ const harnessDescriptions = {
   pi:'Pi: configurable coding agent with provider selection.',
   opencode:'OpenCode: coding agent with configurable providers and models.',
   antigravity:'Antigravity: Google agentic coding, planning, browser automation, and multi-step workspace tasks.',
+  kimi:'Kimi: coding, research, and long tasks with the Kimi K3 model.',
 };
 
 export async function decideRoute(prompt, sessions, harness = 'auto', sessionId = null, options = {}) {

@@ -7,7 +7,7 @@ import { writeFileAtomic } from './platform.js';
 // tracks each contestant's task/session/diff, and lets the user pick a winner and clean up the rest.
 
 const KEEP = 50;
-const LABEL = { claude:'Claude Code', codex:'Codex', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity' };
+const LABEL = { claude:'Claude Code', codex:'Codex', gemini:'Gemini', pi:'Pi', opencode:'OpenCode', antigravity:'Antigravity', kimi:'Kimi' };
 
 export function compareStore(dataDir) {
   const file = path.join(dataDir, 'comparisons.json');

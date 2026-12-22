@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { which, spawnCommand, killTree } from './platform.js';
-import { harnesses, cliCommand, parseAntigravityModels, setAntigravityCatalog } from './models.js';
+import { harnesses, cliCommand, parseAntigravityModels, setAntigravityCatalog, kimiHome } from './models.js';
 
 export const harnessNames = harnesses;
 const credentialEnv = {
@@ -89,6 +89,12 @@ async function probe(name) {
       return usable ? result(true, 'ready', 'CLI responds; Pi provider credentials are configured') : result(true, 'needs_auth', 'Connect a Pi provider on the PC');
     } catch { return result(true, 'needs_auth', 'Connect a Pi provider on the PC'); }
   }
+  if (name === 'kimi') {
+    let signedIn = false;
+    try { signedIn = fs.readdirSync(path.join(kimiHome(), 'credentials')).some(file => file.endsWith('.json')); } catch {}
+    try { signedIn ||= /^api_key(_env)?\s*=\s*"[^"]/m.test(fs.readFileSync(path.join(kimiHome(), 'config.toml'), 'utf8')); } catch {}
+    return signedIn ? result(true, 'ready', 'CLI responds; a Kimi login is saved') : result(true, 'needs_auth', 'Sign in with kimi login');
+  }
   if (name === 'antigravity') {
     const home = os.homedir();
     try {
@@ -120,6 +126,13 @@ async function probe(name) {
     return result(true, 'offline', startFailure(models.output));
   }
   return result(true, 'unknown', 'CLI responds; provider login could not be checked');
+}
+
+// `kimi -p` never asks before it edits files or runs commands. So Kimi counts as ready only for a message sent with
+// Skip permissions on, and nothing else (Laya, a handoff, a review) can start it.
+export function healthFor(health, skipPermissions) {
+  if (skipPermissions || health?.kimi?.state !== 'ready') return health;
+  return { ...health, kimi:{ ...health.kimi, state:'needs_permission', detail:'Kimi works without approval questions. Turn on Skip permissions to use it.' } };
 }
 
 export function harnessHealth() { return snapshot; }
