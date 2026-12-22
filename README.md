@@ -123,7 +123,7 @@ Do not force these files into a commit with `git add -f`.
 
 ## Status
 
-Shed runs on Windows Node.js in Wine, with a stand-in for Claude. Tests on real Windows with real agents are not complete.
+All tests and the installer pass on GitHub's Windows computers, with Node.js 20 and 24. These tests use stand-ins for the agents. Tests with real agents are not complete.
 
 ## Tests
 
