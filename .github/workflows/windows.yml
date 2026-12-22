@@ -1,0 +1,35 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 24]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, answer, restart, uninstall
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File install.ps1 -NoOpen -Laya off
+          if ($LASTEXITCODE -ne 0) { Get-Content .jev-data\server.log; exit 1 }
+          Invoke-RestMethod http://127.0.0.1:4378/api/auth/status
+          powershell -ExecutionPolicy Bypass -File bin\shed-boot.ps1 status
+          powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+          Start-Sleep 2
+          if (Get-NetTCPConnection -LocalPort 4378 -State Listen -ErrorAction SilentlyContinue) { throw 'Shed still runs after uninstall.' }
