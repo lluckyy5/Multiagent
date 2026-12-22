@@ -52,9 +52,13 @@ $settings = @{ env = @{ PORT = "$Port"; SHED_LAYA = $(if ($useLaya) { '1' } else
 [IO.File]::WriteAllText((Join-Path $Data 'service.json'), $settings)
 
 $start = "Start-Process -WindowStyle Hidden -FilePath '$($node -replace "'", "''")' -ArgumentList '`"$($Service -replace "'", "''")`"' -WorkingDirectory '$($App -replace "'", "''")'"
-$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($start))
+# Windows allows 260 characters for a Run entry, so the command itself is in a file. The BOM keeps any letter in the path readable.
+$startFile = Join-Path $Data 'start.ps1'
+[IO.File]::WriteAllText($startFile, $start, (New-Object Text.UTF8Encoding $true))
+$entry = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$startFile`""
+if ($entry.Length -gt 260) { Stop-Install "The path of this folder is too long to start Shed at sign-in. Move it to a shorter path, for example $env:USERPROFILE\shed." }
 if (-not (Test-Path $RunKey)) { New-Item $RunKey | Out-Null }
-Set-ItemProperty -Path $RunKey -Name 'Shed' -Value "powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand $encoded"
+Set-ItemProperty -Path $RunKey -Name 'Shed' -Value $entry
 Invoke-Expression $start
 
 Write-Host '  Starting...'

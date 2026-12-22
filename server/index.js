@@ -112,7 +112,9 @@ function loadSettings() {
 }
 function lanAddress() { return Object.values(os.networkInterfaces()).flat().find(address => address?.family === 'IPv4' && !address.internal)?.address || 'localhost'; }
 function saveTasks() {
-  writeFileAtomic(taskFile, JSON.stringify(tasks.slice(0, 200), null, 2));
+  // Called while an agent's output streams in, where an error would end Shed. The next save writes it all again.
+  try { writeFileAtomic(taskFile, JSON.stringify(tasks.slice(0, 200), null, 2)); }
+  catch (error) { console.error(`Tasks were not saved: ${error.message}`); }
 }
 function passwordConfigured() { return typeof settings.passwordHash === 'string' && settings.passwordHash.startsWith('scrypt$'); }
 function hashPassword(password) {
@@ -695,6 +697,7 @@ function checkOrigin(req) {
 }
 async function body(req) {
   let data = '';
+  req.setEncoding('utf8'); // a letter can be split between two chunks
   for await (const chunk of req) {
     data += chunk;
     if (data.length > 64 * 1024) throw new Error('Request is too large.');
@@ -860,8 +863,8 @@ async function drainQueue(targetSessionId = '') {
         if (cp) checkpoints.add(cp);
       }
       // Taken off the queue only once its task exists, so a message whose agent is not ready waits instead of vanishing.
-      if (!queue.takeById(next.id)) continue;
       const task = startTask({ ...planned, mode:next.mode }, route, model, cwd);
+      queue.takeById(next.id);
       if (active.has(task.id)) active.get(task.id).layaSessionId = sid;
       broadcast('queue', { sessionId:sid });
       broadcast('sessions', {});
@@ -875,10 +878,9 @@ async function drainQueue(targetSessionId = '') {
 function recordPostTurnCheckpoint(task) {
   if (!task || task.mode === 'plan' || task.status !== 'completed' || !task.cwd || task.postCheckpointRecorded) return;
   task.postCheckpointRecorded = true;
-  if (task.sessionId) checkpoints.attachSession(task.id, task.sessionId);
   captureCheckpoint(task.cwd, { sessionId:task.sessionId || '', taskId:task.id, label:`After: ${task.title}`, kind:'post-turn' })
-    .then(cp => { if (cp) checkpoints.add(cp); })
-    .catch(() => {});
+    .then(cp => { if (task.sessionId) checkpoints.attachSession(task.id, task.sessionId); if (cp) checkpoints.add(cp); })
+    .catch(error => console.error(`Checkpoint after "${task.title}" failed: ${error.message}`));
 }
 // Git Bash starts commands through processes that end at once, which breaks the chain of parents. The folder the
 // command ran in then says who asked, if only one open session works there.
@@ -957,8 +959,9 @@ function queueCodexTask(task, session) {
   const child = spawnCommand('codex', ['queue', '--thread', session.nativeId, '--message', task.agentPrompt || task.prompt], { cwd:task.cwd, env:{ ...process.env, NO_COLOR:'1' }, stdio:['ignore', 'pipe', 'pipe'] });
   active.set(task.id, child);
   let result = '';
-  child.stdout.on('data', chunk => { result += chunk.toString(); });
-  child.stderr.on('data', chunk => { task.error = (task.error + chunk.toString()).slice(-12000); saveTasks(); });
+  child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+  child.stdout.on('data', chunk => { result += chunk; });
+  child.stderr.on('data', chunk => { task.error = (task.error + chunk).slice(-12000); saveTasks(); });
   child.on('error', error => { updateTask(task, { status:'failed', error:error.message, updatedAt:new Date().toISOString() }); active.delete(task.id); });
   child.on('close', code => {
     active.delete(task.id);
@@ -981,11 +984,11 @@ const loginTerminals = new Map();
 function terminalReading(tty, text) { return { tty, text, menu:parseMenu(text.split('\n').slice(-40).join('\n')) }; }
 // Choosing an option: the screen is read again and the option must still be there with the same text, so a tap made
 // while the question changed cannot land on something else. The pointer moves with arrow keys, then Return chooses.
-async function chooseOption(tty, input) {
+async function chooseOption(tty, input, agent) {
   const index = Number(input.option);
   const menu = parseMenu(((await readTerminalAsync(tty, 40)) || '').split('\n').slice(-40).join('\n'));
   if (!menu || !Number.isInteger(index) || menu.options[index] !== input.label) return { status:409, error:'The question on the PC has changed. Look at the terminal again, then choose.' };
-  await typeIntoTerminalAsync(tty, keysToChoose(menu, index));
+  await typeIntoTerminalAsync(tty, keysToChoose(menu, index), { agent });
   return { status:200 };
 }
 
@@ -1151,14 +1154,15 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
       task.output = task.output.slice(-120000);
       task.updatedAt = new Date().toISOString();
     }
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', chunk => {
-      pending += chunk.toString();
+      pending += chunk;
       const lines = pending.split('\n'); pending = lines.pop() || '';
       for (const line of lines) acceptLine(line);
       saveTasks();
     });
     child.stderr.on('data', chunk => {
-      task.error = (task.error + chunk.toString()).slice(-12000);
+      task.error = (task.error + chunk).slice(-12000);
       task.updatedAt = new Date().toISOString();
       saveTasks();
     });
@@ -1327,11 +1331,12 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok:true });
     }
     if (pathname === '/api/auth' && req.method === 'POST') {
-      // Failed sign-ins are limited per visitor (their real address, not the tunnel's) and in total per hour.
+      // Failed sign-ins are limited per visitor (their real address, not the tunnel's) and in total per hour. The total
+      // does not count against this PC, or a stranger's guesses would lock its owner out.
       const ip = clientIp(req);
       const recent = (attempts.get(ip) || []).filter(at => Date.now() - at < 60000);
       const hourly = (attempts.get('*') || []).filter(at => Date.now() - at < 3600000);
-      if (recent.length >= 8 || hourly.length >= 60) return send(res, 429, { error:'Too many sign-in attempts. Try again later.' });
+      if (recent.length >= 8 || (hourly.length >= 60 && !isDirectLocal(req))) return send(res, 429, { error:'Too many sign-in attempts. Try again later.' });
       const input = await body(req);
       const suppliedToken = typeof input.token === 'string' ? input.token.trim() : '';
       const suppliedPassword = typeof input.password === 'string' ? input.password : '';
@@ -1737,7 +1742,7 @@ const server = http.createServer(async (req, res) => {
         if (gitBusy.has(cwd)) return send(res, 409, { error:'Git is already busy with this project. Try again in a moment.' });
         gitBusy.add(cwd);
         try {
-          const backup = await captureCheckpoint(cwd, { sessionId:session.id, label:`Backup before rewind to "${cp.label}"`, kind:'pre-revert' }).catch(() => null);
+          const backup = await captureCheckpoint(cwd, { sessionId:session.id, label:`Backup before rewind to "${cp.label}"`, kind:'pre-revert' }).catch(error => { throw new Error(`Nothing was changed, because Shed could not back up the current files first: ${error.message}`); });
           if (backup) checkpoints.add(backup);
           await revertToCheckpoint(cwd, cp.commit);
           return send(res, 200, { ok:true, reverted:cp, backup, changes:await gitChanges(cwd), checkpoints:checkpoints.forSession(session.id, root) });
@@ -1823,7 +1828,7 @@ const server = http.createServer(async (req, res) => {
           active.delete(runningTask.id);
           updateTask(runningTask, { status:'cancelled', error:'Interrupted for mid-run steering.', updatedAt:new Date().toISOString() });
         } else if (session.liveState === 'working' && session.tty) {
-          await typeIntoTerminalAsync(session.tty, '\u0003').catch(() => {});
+          await typeIntoTerminalAsync(session.tty, '\u0003', { agent:cliProcessNames(session.harness) }).catch(() => {});
           await new Promise(resolve => setTimeout(resolve, 400));
         } else if (session.liveState === 'working' && session.harness === 'codex' && !session.tty) {
           await interruptCodexThread(session.nativeId).catch(() => {});
@@ -1878,9 +1883,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const input = await body(req);
         if (!agentInForeground(tty, [...cliProcessNames(name), 'node'])) return send(res, 409, { error:'The sign-in has finished in that window, so Shed will not type into it.' });
-        if (input.option !== undefined) { const result = await chooseOption(tty, input); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
+        if (input.option !== undefined) { const result = await chooseOption(tty, input, cliProcessNames(name)); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
         if (typeof input.text !== 'string' || input.text.length > 4000) return send(res, 400, { error:'Send up to 4,000 characters.' });
-        await typeIntoTerminalAsync(tty, input.text);
+        await typeIntoTerminalAsync(tty, input.text, { agent:cliProcessNames(name) });
         return send(res, 200, { ok:true });
       }
     }
@@ -1896,9 +1901,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const input = await body(req);
         if (!agentInForeground(task.tty, [...cliProcessNames(task.harness), 'node'])) return send(res, 409, { error:`${task.harness} is no longer running in that Terminal window.` });
-        if (input.option !== undefined) { const result = await chooseOption(task.tty, input); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
+        if (input.option !== undefined) { const result = await chooseOption(task.tty, input, cliProcessNames(task.harness)); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
         if (!CONTROL_KEYS.includes(input.text)) return send(res, 400, { error:'Only the terminal control keys can be sent here.' });
-        await typeIntoTerminalAsync(task.tty, input.text);
+        await typeIntoTerminalAsync(task.tty, input.text, { agent:cliProcessNames(task.harness) });
         return send(res, 200, { ok:true });
       }
     }
@@ -1918,9 +1923,9 @@ const server = http.createServer(async (req, res) => {
         const input = await body(req);
         // Only the on-screen control keys or a listed option, and only while the agent is the foreground program: never free text into a shell.
         if (!agentInForeground(session.tty, cliProcessNames(session.harness))) return send(res, 409, { error:`${session.harness} is no longer running in that Terminal tab.` });
-        if (input.option !== undefined) { const result = await chooseOption(session.tty, input); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
+        if (input.option !== undefined) { const result = await chooseOption(session.tty, input, cliProcessNames(session.harness)); return send(res, result.status, result.error ? { error:result.error } : { ok:true }); }
         if (!CONTROL_KEYS.includes(input.text)) return send(res, 400, { error:'Only the terminal control keys can be sent here. Send messages from the message box.' });
-        await typeIntoTerminalAsync(session.tty, input.text);
+        await typeIntoTerminalAsync(session.tty, input.text, { agent:cliProcessNames(session.harness) });
         return send(res, 200, { ok:true });
       }
     }
@@ -1941,7 +1946,7 @@ const server = http.createServer(async (req, res) => {
       const start = footerMode(screen);
       if (!start) return send(res, 409, { error:'Shed can\'t read Claude\'s mode from its Terminal right now. Try again in a moment.' });
       // Shift+Tab steps through the modes Claude offers. If the one asked for never comes up, step on round to where it began.
-      const press = async () => { await typeIntoTerminalAsync(session.tty, '\u001b[Z'); await new Promise(resolve => setTimeout(resolve, 800)); return footerMode(await readTerminalAsync(session.tty, 14) || ''); };
+      const press = async () => { await typeIntoTerminalAsync(session.tty, '\u001b[Z', { agent:'claude' }); await new Promise(resolve => setTimeout(resolve, 800)); return footerMode(await readTerminalAsync(session.tty, 14) || ''); };
       let mode = start;
       // Skip is only in the cycle when Claude's command line offers it; without that, stepping through can't reach it.
       if (target === 'skip' && start !== 'skip' && input.restart !== true && !canSkipPermissions(claudeLiveSessions().get(session.nativeId)?.pid)) return send(res, 409, { error:'This session was started without the option to skip permissions.', mode:start, restart:true });
@@ -2105,8 +2110,8 @@ server.listen(port, host, () => {
     for (const session of sessions().filter(s => s.liveState !== 'history' && s.cwd)) repoRoot(session.cwd).catch(() => {});
   });
   setInterval(() => checkHealth().catch(error => console.error(`Harness health check failed: ${error.message}`)), 60000).unref();
-  watchAndNotify();
-  setInterval(() => { sessions(true); watchAndNotify(); drainQueue().catch(() => {}); }, 10000).unref();
+  watchAndNotify().catch(error => console.error(`Background check failed: ${error.message}`));
+  setInterval(async () => { try { sessions(true); await watchAndNotify(); await drainQueue(); } catch (error) { console.error(`Background check failed: ${error.message}`); } }, 10000).unref();
   let lastRemoteKey = JSON.stringify(remoteStatus());
   setInterval(() => {
     const status = remoteStatus(), key = JSON.stringify(status);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { ignoreShedFolder } from './git.js';
 
 // Files attached to a message from the phone. An upload is staged in Shed's data folder under a random id; when the
 // message is sent, its files move into the project as <project>/.shed/uploads/<name>, and the message tells the
@@ -72,7 +73,7 @@ export function uploadStore(dataDir) {
     const target = cwd && cwd !== path.parse(cwd).root && fs.existsSync(cwd) ? path.join(cwd, '.shed', 'uploads') : '';
     if (target) {
       fs.mkdirSync(target, { recursive:true });
-      ignoreInGit(cwd);
+      ignoreShedFolder(cwd);
     }
     for (const id of ids) {
       if (!UPLOAD_ID.test(id)) continue;
@@ -92,18 +93,6 @@ export function uploadStore(dataDir) {
   }
 
   return { stage, adopt, discard, place };
-}
-
-// Adds .shed/ to the repository's local exclude list (never to its .gitignore), so uploads are not committed.
-function ignoreInGit(cwd) {
-  const exclude = path.join(cwd, '.git', 'info', 'exclude');
-  if (!fs.existsSync(path.join(cwd, '.git'))) return;
-  try {
-    const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
-    if (/^\/?\.shed\/?$/m.test(current)) return;
-    fs.mkdirSync(path.dirname(exclude), { recursive:true });
-    fs.appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}# Files sent to agents from Shed\n.shed/\n`);
-  } catch { /* a worktree's .git is a file; leaving it alone is fine */ }
 }
 
 export function attachmentNote(paths) {

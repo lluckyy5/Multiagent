@@ -104,7 +104,8 @@ export async function revertToCheckpoint(cwd, commitSha) {
   // Remove currently untracked files (excluding .shed/) so files created after the checkpoint are cleaned up.
   const untracked = (await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean);
   for (const rel of untracked) {
-    if (rel === '.shed' || rel.startsWith('.shed/')) continue;
+    // A name ending in / is another repository inside this one. No checkpoint holds its files, so it is left alone.
+    if (rel.endsWith('/') || rel === '.shed' || rel.startsWith('.shed/')) continue;
     const full = path.resolve(root, rel);
     if (full.startsWith(path.resolve(root) + path.sep)) fs.rmSync(full, { recursive: true, force: true });
   }

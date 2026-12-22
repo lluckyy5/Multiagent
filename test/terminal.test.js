@@ -122,3 +122,35 @@ test('a message from the phone runs in a real window, a question is answered, an
     try { fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:300 }); } catch { /* a window may still hold it */ }
   }
 });
+
+test('the background service starts Shed again after it stops, and stops when asked', { skip, timeout:120000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shed service ')), pidFile = path.join(dir, 'service.pids.json');
+  const port = await new Promise(resolve => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+  const env = { ...process.env, LAYA_DATA_DIR:dir, SHED_LAYA:'0', SHED_REMOTE_MODE:'off', PORT:String(port) };
+  const up = async () => { try { return (await fetch(`http://127.0.0.1:${port}/api/auth/status`)).ok; } catch { return false; } };
+  const pids = () => JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+  spawn(process.execPath, ['server/service.js'], { env, windowsHide:true, stdio:'ignore' });
+  try {
+    await until('the server', up);
+    const first = pids().server;
+    process.kill(first);
+    await until('a new server', async () => pids().server !== first && await up());
+  } finally { execFileSync(process.execPath, ['server/service.js', 'stop'], { env, windowsHide:true, stdio:'ignore' }); }
+  await until('the server to stop', async () => !await up());
+  await pause(11000);
+  assert.equal(await up(), false, 'nothing starts it again');
+  fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:200 });
+});
+
+test('a folder a window stands in is not removed halfway', { skip, timeout:60000 }, async () => {
+  const { folderInUse } = await import('../server/platform.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shed-use-'));
+  assert.equal(folderInUse(dir), false);
+  const child = spawn('cmd.exe', ['/d', '/q'], { cwd:dir, windowsHide:true, stdio:['pipe', 'ignore', 'ignore'] });
+  await pause(1000);
+  assert.equal(folderInUse(dir), true);
+  assert.ok(fs.existsSync(dir));
+  child.stdin.end('exit\r\n');
+  await until('the folder to be free', () => !folderInUse(dir), 10000);
+  fs.rmSync(dir, { recursive:true });
+});

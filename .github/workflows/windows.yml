@@ -28,6 +28,8 @@ jobs:
         run: |
           powershell -ExecutionPolicy Bypass -File install.ps1 -NoOpen -Laya off
           if ($LASTEXITCODE -ne 0) { Get-Content .jev-data\server.log; exit 1 }
+          $entry = (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).Shed
+          if (-not $entry -or $entry.Length -gt 260) { throw "The sign-in entry is missing or too long: $entry" }
           Invoke-RestMethod http://127.0.0.1:4378/api/auth/status
           powershell -ExecutionPolicy Bypass -File bin\shed-boot.ps1 status
           powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall

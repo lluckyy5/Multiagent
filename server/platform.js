@@ -78,6 +78,17 @@ export function writeFileAtomic(file, text) {
     }
   }
 }
+// Whether a window stands in this folder or a program has a file in it open. Windows then refuses to rename it, so
+// renaming it and back is the test. Elsewhere such a folder can be deleted.
+export function folderInUse(dir) {
+  if (!windows) return false;
+  const moved = `${dir}.shed-check`;
+  try { fs.renameSync(dir, moved); } catch { return true; }
+  for (let tries = 0; ; tries++) {
+    try { fs.renameSync(moved, dir); return false; }
+    catch (error) { if (tries >= 50) throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+  }
+}
 // Windows treats C:\Work and c:\work\ as the same folder.
 export function samePath(a, b) {
   const plain = value => { const full = path.resolve(value || ''); return windows ? full.toLowerCase() : full; };

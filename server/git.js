@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { resolveCommand } from './platform.js';
+import { resolveCommand, runCommandSync, folderInUse } from './platform.js';
 import { applyWorktreeSetup, runWorktreeTeardown, loadWorktreeConfig, safeRepoRel } from './worktree-config.js';
 
 // Git for the session drawer: what changed, the diff of one file, and commit / push / pull request.
@@ -91,12 +91,21 @@ function countLines(file) {
 
 // A folder's repository root doesn't change, so it is looked up once (and again after a minute, in case it became one).
 const roots = new Map();
+// Some people keep their settings files in a git repository that is their whole home folder. It is never a project:
+// a commit or a rewind there would take in, or delete, everything they own.
+function holdsHome(root) {
+  let home = os.homedir();
+  try { home = fs.realpathSync(home); } catch {}
+  const below = path.relative(root, home);
+  return !below.startsWith('..') && !path.isAbsolute(below);
+}
 export async function repoRoot(cwd) {
   if (!cwd || !fs.existsSync(cwd)) return '';
   const hit = roots.get(cwd);
   if (hit && (hit.root ? fs.existsSync(hit.root) : Date.now() - hit.at < 60000)) return hit.root;
   let root = '';
   try { root = (await git(cwd, ['rev-parse', '--show-toplevel'], { timeout:3000 })).stdout.trim(); if (root) root = path.normalize(root); } catch {}
+  if (root && holdsHome(root)) root = '';
   roots.set(cwd, { root, at:Date.now() });
   return root;
 }
@@ -150,14 +159,15 @@ export async function fileDiff(cwd, file) {
   return { path:file, oldPath:entry.oldPath, status:entry.status, binary:false, truncated, hunks:parseUnifiedDiff(truncated ? stdout.slice(0, MAX_DIFF) : stdout) };
 }
 
-// Uploads Shed placed in the project stay out of commits.
-function excludeShedFolder(root) {
-  try {
-    const exclude = path.join(root, '.git', 'info', 'exclude');
-    if (!fs.statSync(path.join(root, '.git')).isDirectory()) return;
-    const text = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
-    if (!/^\.shed\/$/m.test(text)) fs.appendFileSync(exclude, `${text && !text.endsWith('\n') ? '\n' : ''}.shed/\n`);
-  } catch { /* A linked worktree's .git is a file; its exclude lives in the main repository. */ }
+// Files Shed puts in a project stay out of commits, through the repository's own exclude list (never its .gitignore).
+// Git says where that list is: a worktree's .git is a file, and its list lives in the main repository.
+export function ignoreShedFolder(cwd) {
+  const exclude = (runCommandSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], { cwd, encoding:'utf8', timeout:4000 }).stdout || '').trim();
+  if (!exclude) return; // not a git project
+  const text = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
+  if (/^\/?\.shed\/?$/m.test(text)) return;
+  fs.mkdirSync(path.dirname(exclude), { recursive:true });
+  fs.appendFileSync(exclude, `${text && !text.endsWith('\n') ? '\n' : ''}.shed/\n`);
 }
 
 export async function commitAll(cwd, message, { verify = false } = {}) {
@@ -166,7 +176,7 @@ export async function commitAll(cwd, message, { verify = false } = {}) {
   if (subject.length > 5000) throw new Error('That commit message is too long.');
   const root = await repoRoot(cwd);
   if (!root) throw new Error('This folder is not a git repository.');
-  excludeShedFolder(root);
+  ignoreShedFolder(root);
   await git(root, ['add', '-A'], { timeout:30000 });
   const staged = await git(root, ['diff', '--cached', '--quiet'], { okCodes:[0, 1] });
   if (staged.code === 0) throw new Error('There is nothing to commit.');
@@ -391,6 +401,8 @@ export async function removeWorktree(worktreePath, { force = false, deleteBranch
     const state = await changes(resolved);
     if (state.files.length) throw new Error(`This worktree has ${state.files.length} uncommitted change${state.files.length === 1 ? '' : 's'}. Commit, discard, or force-remove it.`);
   }
+  // Checked before anything is touched: Windows would stop halfway through deleting a folder that is in use.
+  if (folderInUse(resolved)) throw new Error('A window or program still uses this folder. Close it, then try again. Nothing was removed.');
   const teardown = runHooks ? await runWorktreeTeardown(ctx.mainRepo, resolved, ctx.branch) : null;
   unlinkFolders(ctx.mainRepo, resolved);
   await git(ctx.mainRepo, ['worktree', 'remove', ...(force ? ['--force'] : []), resolved], { timeout:60000 });

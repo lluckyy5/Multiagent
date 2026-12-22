@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { execFileSync } from 'node:child_process';
 import { uploadStore, safeFileName, attachmentNote, MAX_UPLOAD_BYTES } from '../server/uploads.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shed-up-'));
@@ -22,7 +23,7 @@ test('file names are made safe: no folders, no hidden files, readable unicode', 
 
 test('an upload is staged, then moved into the project and kept out of git', async () => {
   const data = tmp(), project = tmp();
-  fs.mkdirSync(path.join(project, '.git', 'info'), { recursive:true });
+  execFileSync('git', ['init', '-q'], { cwd:project });
   const store = uploadStore(data);
   const first = await store.stage(request(['hello ', 'world']), 'notes.txt');
   const second = await store.stage(request(['again']), 'notes.txt');

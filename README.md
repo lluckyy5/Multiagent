@@ -67,6 +67,11 @@ All other parts are the same: the security gate, routing, sessions, notification
 - Old checkpoints also remove their hidden Git reference.
 - A line break in a message can never make a shell run a part of that message.
 - A request counts as local only if it also uses the name `localhost` or `127.0.0.1`.
+- A Git repository that is your full home folder is never a project. Shed does not commit or rewind there.
+- A rewind stops if the backup before it fails. It does not delete a repository that is inside the project.
+- Files from the phone stay out of commits in worktrees too.
+- Hindi text and emoji arrive correctly in long messages.
+- Wrong passwords from other addresses cannot stop your sign-in on the PC.
 - Shed unlinks shared folders (for example `node_modules`) before it removes a worktree.
 
 ## Security
