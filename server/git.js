@@ -91,12 +91,13 @@ function countLines(file) {
 
 // A folder's repository root doesn't change, so it is looked up once (and again after a minute, in case it became one).
 const roots = new Map();
+// Windows can name one folder in two ways (C:\Users\RUNNER~1 and C:\Users\runneradmin). Only the native call gives the
+// long name that git uses, so paths are compared through it.
+const realPath = dir => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
 // Some people keep their settings files in a git repository that is their whole home folder. It is never a project:
 // a commit or a rewind there would take in, or delete, everything they own.
 function holdsHome(root) {
-  let home = os.homedir();
-  try { home = fs.realpathSync(home); } catch {}
-  const below = path.relative(root, home);
+  const below = path.relative(realPath(root), realPath(os.homedir()));
   return !below.startsWith('..') && !path.isAbsolute(below);
 }
 export async function repoRoot(cwd) {
@@ -390,10 +391,7 @@ function unlinkFolders(mainRepo, worktree) {
 
 // Removes a Shed-managed worktree under ~/Shed Workspaces/branches, running optional teardown hooks first.
 export async function removeWorktree(worktreePath, { force = false, deleteBranch = true, runHooks = true, home = os.homedir() } = {}) {
-  let branchesBase = path.resolve(home, 'Shed Workspaces', 'branches');
-  try { branchesBase = fs.realpathSync(branchesBase); } catch {}
-  let resolved;
-  try { resolved = fs.realpathSync(worktreePath); } catch { resolved = path.resolve(worktreePath); }
+  const branchesBase = realPath(path.join(home, 'Shed Workspaces', 'branches')), resolved = realPath(worktreePath);
   if (!inside(resolved, branchesBase)) throw new Error('Only Shed branch worktrees under Shed Workspaces/branches can be removed here.');
   const ctx = await linkedWorktreeContext(resolved);
   if (!ctx) throw new Error('That folder is not a linked git worktree.');
@@ -402,7 +400,11 @@ export async function removeWorktree(worktreePath, { force = false, deleteBranch
     if (state.files.length) throw new Error(`This worktree has ${state.files.length} uncommitted change${state.files.length === 1 ? '' : 's'}. Commit, discard, or force-remove it.`);
   }
   // Checked before anything is touched: Windows would stop halfway through deleting a folder that is in use.
-  if (folderInUse(resolved)) throw new Error('A window or program still uses this folder. Close it, then try again. Nothing was removed.');
+  // An agent that just ended, or Shed's own git, can hold it for a moment, so it gets two seconds.
+  for (let tries = 0; folderInUse(resolved); tries++) {
+    if (tries < 10) { await new Promise(done => setTimeout(done, 200)); continue; }
+    throw new Error('A window or program still uses this folder. Close it, then try again. Nothing was removed.');
+  }
   const teardown = runHooks ? await runWorktreeTeardown(ctx.mainRepo, resolved, ctx.branch) : null;
   unlinkFolders(ctx.mainRepo, resolved);
   await git(ctx.mainRepo, ['worktree', 'remove', ...(force ? ['--force'] : []), resolved], { timeout:60000 });

@@ -137,7 +137,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     fs.writeFileSync(path.join(dir, 'outside.png'), 'secret');
     fs.symlinkSync(path.join(dir, 'outside.png'), path.join(project, 'out', 'link.png'));
     const fileList = await (await fetch(`${base}/api/sessions/${encodeURIComponent(`codex:${sessionId}`)}/files`, { headers })).json();
-    assert.ok(fileList.files.some(f => f.path === path.join('out', 'demo.mp4') && f.kind === 'video'));
+    assert.ok(fileList.files.some(f => f.path === 'out/demo.mp4' && f.kind === 'video'));
     const fileBase = `${base}/api/sessions/${encodeURIComponent(`codex:${sessionId}`)}/file?path=`;
     const ranged = await fetch(`${fileBase}${encodeURIComponent('out/demo.mp4')}`, { headers:{ ...headers, Range:'bytes=2-5' } });
     assert.equal(ranged.status, 206);

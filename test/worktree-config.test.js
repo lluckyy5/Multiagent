@@ -64,6 +64,10 @@ test('safeRepoRel blocks traversal and .git paths', () => {
 test('applyWorktreeSetup copies configured files, auto-symlinks gitignored node_modules, and runs setup & teardown hooks', async () => {
   const { dir } = gitRepo();
   const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shed-wt-dest-')));
+  // The system's own shell runs a hook: sh, or cmd on Windows.
+  const [setupHook, teardownHook] = process.platform === 'win32'
+    ? ['echo %SHED_BRANCH%,%SHED_PROJECT%> .setup-ran', 'echo torn-down> "%SHED_PROJECT%\\.teardown-ran"']
+    : ['echo "$SHED_BRANCH,$SHED_PROJECT" > .setup-ran', 'echo torn-down > "$SHED_PROJECT/.teardown-ran"'];
   try {
     fs.writeFileSync(path.join(dir, '.env'), 'SECRET=123\n');
     fs.mkdirSync(path.join(dir, 'node_modules', 'demo-pkg'), { recursive:true });
@@ -75,9 +79,9 @@ worktree:
     - ../outside
 hooks:
   setup:
-    - 'printf "%s|%s" "$SHED_BRANCH" "$SHED_PROJECT" > .setup-ran'
+    - '${setupHook}'
   teardown:
-    - 'printf "torn-down" > "$SHED_PROJECT/.teardown-ran"'
+    - '${teardownHook}'
 `);
     const cfg = loadWorktreeConfig(dir);
     assert.equal(cfg.source, '.shed.yaml');
@@ -91,12 +95,12 @@ hooks:
     assert.ok(setup.warnings.some(w => /unsafe copy path/i.test(w)));
     assert.equal(fs.readFileSync(path.join(wt, '.env'), 'utf8'), 'SECRET=123\n');
     assert.ok(fs.lstatSync(path.join(wt, 'node_modules')).isSymbolicLink());
-    assert.equal(fs.readFileSync(path.join(wt, '.setup-ran'), 'utf8'), `shed/my-branch|${dir}`);
+    assert.equal(fs.readFileSync(path.join(wt, '.setup-ran'), 'utf8').trim(), `shed/my-branch,${dir}`);
 
     const td = await runWorktreeTeardown(dir, wt, 'shed/my-branch');
     assert.equal(td.ran.length, 1);
     assert.equal(td.ran[0].ok, true);
-    assert.equal(fs.readFileSync(path.join(dir, '.teardown-ran'), 'utf8'), 'torn-down');
+    assert.equal(fs.readFileSync(path.join(dir, '.teardown-ran'), 'utf8').trim(), 'torn-down');
   } finally {
     fs.rmSync(dir, { recursive:true, force:true });
     fs.rmSync(wt, { recursive:true, force:true });

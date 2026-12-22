@@ -165,7 +165,7 @@ test('end-to-end: plan mode, auto checkpoints + rewind, branch diff scope, queue
   fs.mkdirSync(project, { recursive: true });
 
   const g = (...args) => execFileSync('git', args, { cwd: project, encoding: 'utf8' });
-  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'dev@example.com'); g('config', 'user.name', 'Dev');
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 'dev@example.com'); g('config', 'user.name', 'Dev'); g('config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'node -e "console.log(\'UNIT_OK\')"' } }));
   fs.writeFileSync(path.join(project, 'app.js'), 'export const val = 1;\n');
   g('add', '-A'); g('commit', '-q', '-m', 'init');

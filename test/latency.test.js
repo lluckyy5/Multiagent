@@ -10,6 +10,8 @@ import { fakeCli, testPath, posix } from './fake-cli.js';
 // Latency budgets for what a phone does all day: open the app, poll the lists, open a session, review its changes and
 // ship them. A fixture PC with 300 sessions and a git project with real changes, served by a real Shed process.
 // Budgets are p95 over many requests on this machine; they leave headroom for a busy laptop, not for a slow design.
+// Windows takes several times longer to start a program, and one git answer is three programs.
+const SLOWER = process.platform === 'win32' ? 4 : 1;
 const ROUNDS = 40;
 const BUDGET_MS = {
   'GET / (page)':10, 'GET /app.js':10, 'GET /app.js (cached, 304)':5,
@@ -123,10 +125,10 @@ test('everything a phone does stays inside its latency budget', async t => {
   }
 
   const rows = results.map(r => r.once !== undefined
-    ? `${r.name.padEnd(44)} ${'once'.padStart(8)} ${r.once.toFixed(1).padStart(8)} ms   budget ${ONCE_BUDGET_MS[r.name]} ms`
-    : `${r.name.padEnd(44)} p50 ${r.p50.toFixed(1).padStart(6)} p95 ${r.p95.toFixed(1).padStart(6)} ms ${r.kb.toFixed(1).padStart(7)} KB   budget ${BUDGET_MS[r.name]} ms`);
+    ? `${r.name.padEnd(44)} ${'once'.padStart(8)} ${r.once.toFixed(1).padStart(8)} ms   budget ${ONCE_BUDGET_MS[r.name] * SLOWER} ms`
+    : `${r.name.padEnd(44)} p50 ${r.p50.toFixed(1).padStart(6)} p95 ${r.p95.toFixed(1).padStart(6)} ms ${r.kb.toFixed(1).padStart(7)} KB   budget ${BUDGET_MS[r.name] * SLOWER} ms`);
   t.diagnostic(`\n${rows.join('\n')}`);
   if (process.env.SHED_LATENCY_REPORT) fs.writeFileSync(process.env.SHED_LATENCY_REPORT, JSON.stringify(results, null, 2));
-  const over = results.filter(r => r.once !== undefined ? r.once > ONCE_BUDGET_MS[r.name] : r.p95 > BUDGET_MS[r.name]);
+  const over = results.filter(r => r.once !== undefined ? r.once > ONCE_BUDGET_MS[r.name] * SLOWER : r.p95 > BUDGET_MS[r.name] * SLOWER);
   assert.deepEqual(over.map(r => `${r.name}: ${(r.once ?? r.p95).toFixed(1)} ms`), [], 'over budget');
 });

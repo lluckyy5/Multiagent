@@ -81,7 +81,7 @@ A person who can reach your agents can run code on your PC. Read these points:
 - Shed listens only on this PC. Phones use the HTTPS link.
 - A new device needs your password. It also needs a pairing code or your approval on the PC.
 - Shed types only while the agent is in that window. It checks again before Return.
-- **Repository setup commands:** if a repository has a `.shed.yaml` with `setup` commands, Shed runs them for each new worktree. Use only repositories that you trust.
+- **Repository setup commands:** if a repository has a `.shed.yaml` with `setup` commands, Shed runs them for each new worktree. `cmd.exe` runs them, so write them for Windows. Use only repositories that you trust.
 - **Your own reverse proxy:** it must send `X-Forwarded-For`. Without this header, Shed can think that a remote device is local and skip the approval.
 - **Data folder:** `.jev-data` is readable only by your account, administrators and Windows.
 

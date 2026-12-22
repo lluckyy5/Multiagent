@@ -185,6 +185,7 @@ exit 1
     assert.equal(picked.status, 200, picked.data.error);
     assert.equal(picked.data.comparison.winnerHarness, 'claude');
     assert.equal(fs.existsSync(eClaude.cwd), true, 'winner worktree kept');
+    assert.deepEqual(picked.data.errors, []);
     assert.equal(fs.existsSync(eCodex.cwd), false, 'loser worktree removed');
 
     // 5. Cross-harness review on the original session
@@ -198,6 +199,7 @@ exit 1
     assert.equal(rev.data.task.cwd, project, 'review runs in the exact checkout being reviewed');
   } finally {
     child.kill('SIGTERM');
-    fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 });
+    // A folder still held for a moment must not hide what the test found.
+    try { fs.rmSync(dir, { recursive:true, force:true, maxRetries:10, retryDelay:100 }); } catch {}
   }
 });

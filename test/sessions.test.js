@@ -62,8 +62,9 @@ test('a typed message is still found after megabytes of image data, and the repl
   assert.equal(done.output, 'I watched the reel.');
 });
 
-test('Antigravity sessions are discovered from SQLite summaries, transcripts, and CLI cache while skipping subagents', async () => {
-  const { DatabaseSync } = await import('node:sqlite');
+test('Antigravity sessions are discovered from SQLite summaries, transcripts, and CLI cache while skipping subagents', async t => {
+  let DatabaseSync;
+  try { ({ DatabaseSync } = await import('node:sqlite')); } catch { return t.skip('This Node.js has no SQLite.'); }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shed-agy-sessions-'));
   const appDir = path.join(root, '.gemini', 'antigravity');
   const cliDir = path.join(root, '.gemini', 'antigravity-cli');

@@ -12,7 +12,7 @@ import { fakeCli, testPath } from './fake-cli.js';
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding:'utf8', stdio:['ignore', 'pipe', 'ignore'] });
 function repo(dir) {
   fs.mkdirSync(dir, { recursive:true });
-  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 'dev@example.com'); git(dir, 'config', 'user.name', 'Dev');
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 'dev@example.com'); git(dir, 'config', 'user.name', 'Dev'); git(dir, 'config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(dir, 'a.txt'), '1\n'); git(dir, 'add', 'a.txt'); git(dir, 'commit', '-q', '-m', 'Initial');
   return dir;
 }
@@ -22,7 +22,7 @@ async function until(what, check) {
   assert.fail(`Timed out waiting for ${what}`);
 }
 async function shed(t, prepare) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shed-safety-')));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'shed-safety-'))); // on Windows this can keep a short name, as a home folder can
   const home = path.join(dir, 'home'), bin = path.join(dir, 'bin'), data = path.join(dir, 'data'), transcripts = path.join(home, '.claude', 'projects', 'p');
   fs.mkdirSync(transcripts, { recursive:true }); fs.mkdirSync(data);
   fakeCli(bin, 'claude', '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1; exit 0; fi\nif [ "$1" = "auth" ]; then echo \'{"loggedIn":true}\'; exit 0; fi\necho \'{"type":"result","result":"Done."}\'\n');
