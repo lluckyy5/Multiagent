@@ -65,7 +65,7 @@ export function exchangeStore(dataDir) {
         const task = taskFor(x.taskId);
         const next = !task ? { status:'failed', error:'The message was lost.' }
           : task.status === 'completed' ? { status:'answered', reply:String(task.output || '').trim().slice(-20000), answeredAt:task.updatedAt }
-          : ['failed', 'cancelled'].includes(task.status) ? { status:'failed', error:task.error || 'The other session did not take the message.' }
+          : ['failed', 'cancelled', 'interrupted'].includes(task.status) ? { status:'failed', error:task.error || 'The other session did not take the message.' }
           : { status:task.starting ? 'sending' : 'waiting' };
         if (Object.entries(next).some(([k, v]) => x[k] !== v)) { Object.assign(x, next); changed = true; }
       }

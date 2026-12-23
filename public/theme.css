@@ -801,6 +801,17 @@ img.brand-mark { background: none; image-rendering: pixelated; }
 .compare-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sidebar); color: var(--ink); font: 500 12.5px var(--sans); cursor: pointer; }
 .compare-chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
 .compare-chip input { accent-color: var(--accent); margin: 0; }
+.harness-symbol.perplexity { background: #dcecec; color: #1f6a70; }
+.compare-chip select { border: 0; background: transparent; color: inherit; font: inherit; }
+.team-note { width: 100%; margin: 0; font-size: 12px; color: var(--muted); }
+.team-talk { margin: 10px 0 4px; }
+.team-talk details { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 9px 12px; margin-bottom: 8px; }
+.team-talk summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; cursor: pointer; font: 500 12px var(--sans); }
+.team-talk summary .team-said { flex-basis: 100%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-talk details[open] .team-said { display: none; }
+.team-talk .team-ask { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font-size: 12.5px; margin: 8px 0; }
+.team-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 24px; }
+.team-form textarea { flex: 1 1 220px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 14px var(--sans); resize: vertical; }
 .compare-strip .talk-row { padding: 10px 0; }
 .compare-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .compare-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); font: 500 11px var(--mono); color: var(--muted); }

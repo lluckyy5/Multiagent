@@ -19,6 +19,7 @@ import { initPush, pushPublicKey, subscribe, unsubscribe, notify, isSubscribed, 
 import { listArtifacts, resolveInside, sendFile } from './files.js';
 import { repoRoot, changes as gitChanges, fileDiff, branchChanges, branchFileDiff, commitAll, discardFile, push as gitPush, pullRequest, createPullRequest, failedCheckLogs, sessionWorktree, listWorktrees, removeWorktree, mergeWorktree, listIssues } from './git.js';
 import { compareStore, compareSummary, buildReviewPrompt } from './compare.js';
+import { MEMBERS, teamStore, teamEnv, seat, teamChoice, memberArgs, leadPrompt, memberPrompt, teamSummary } from './team.js';
 import { checkpointStore, captureCheckpoint, revertToCheckpoint, checkpointChanges, checkpointFileDiff } from './checkpoints.js';
 import { queueStore, queueSummary, planModePrompt, steerPrompt } from './queue.js';
 import { discoverScripts, scriptResultsFor, runProjectScript } from './scripts.js';
@@ -58,6 +59,7 @@ const uploads = uploadStore(dataDir);
 const attempts = new Map();
 const exchanges = exchangeStore(dataDir);
 const comparisons = compareStore(dataDir);
+const teams = teamStore(dataDir);
 const checkpoints = checkpointStore(dataDir);
 const queue = queueStore(dataDir);
 // The `shed` command agents run (bin/shed) finds Shed through agent.json: this port and a key that only works from this PC.
@@ -364,7 +366,9 @@ function refreshTerminalTasks() {
     const progress = claudeTerminalProgress(task);
     const info = live.get(task.claudeSessionId);
     let status = 'running', error = '';
-    if (progress.found && (!info || (info.status === 'idle' && info.statusUpdatedAt > progress.foundAt))) status = 'completed';
+    // Claude reports idle a moment before its reply is in the transcript.
+    const settled = progress.output || Date.now() - info?.statusUpdatedAt > 5000;
+    if (progress.found && (!info || (settled && info.status === 'idle' && info.statusUpdatedAt > progress.foundAt))) status = 'completed';
     else if (!progress.found && !info) { status = 'failed'; error = 'The Claude session closed before it received this message.'; task.undelivered = true; }
     else if (!progress.found && Date.now() - Date.parse(task.createdAt) > 300000 && !startupPrompt(task)) { status = 'failed'; error = 'Claude has not recorded this message after five minutes. Check the terminal on the PC.'; task.undelivered = true; }
     // An idle session that still has not recorded the message is most likely holding it unsent in its input box.
@@ -529,6 +533,15 @@ function autoWorkspace(prompt, preview) {
   if (!preview) fs.mkdirSync(folder, { recursive:true });
   return folder;
 }
+// The folder a request names: that of a known session, or a new workspace. Empty when it names none.
+function chosenFolder(input, preview = false) {
+  if (!input.newWorkspace) return typeof input.cwd === 'string' && sessions().some(s => s.cwd === input.cwd) ? input.cwd : '';
+  const name = String(input.newWorkspace).trim();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,59}$/.test(name) || name === '.' || name === '..') throw new Error('Workspace names must be 1–60 letters, numbers, spaces, dots, dashes, or underscores.');
+  const folder = path.join(os.homedir(), 'Shed Workspaces', name);
+  if (!preview) fs.mkdirSync(folder, { recursive:true });
+  return folder;
+}
 async function routeInput(input, preview = false) {
   const cachedHealth = harnessHealth();
   const health = healthFor(Object.keys(cachedHealth || {}).length ? cachedHealth : await checkHealth(), input.skipPermissions);
@@ -538,14 +551,7 @@ async function routeInput(input, preview = false) {
   const chosen = input.harness && input.harness !== 'auto';
   const pickable = chosen ? healthyHarnesses : routableHarnesses(healthyHarnesses, autoRoutePrefs(settings.autoRoute, harnesses));
   const all = sessions();
-  let requestedCwd = typeof input.cwd === 'string' && all.some(s => s.cwd === input.cwd) ? input.cwd : '';
-  if (input.newWorkspace) {
-    const name = String(input.newWorkspace).trim();
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,59}$/.test(name) || name === '.' || name === '..') throw new Error('Workspace names must be 1–60 letters, numbers, spaces, dots, dashes, or underscores.');
-    const workspaceRoot = path.join(os.homedir(), 'Shed Workspaces');
-    requestedCwd = path.join(workspaceRoot, name);
-    if (!preview) fs.mkdirSync(requestedCwd, { recursive:true });
-  }
+  let requestedCwd = chosenFolder(input, preview);
   // A new session with no project gets a folder of its own, named from the message, never Shed's own code folder.
   if (!requestedCwd && !input.sessionId && input.newSession) requestedCwd = autoWorkspace(input.prompt, preview);
   const candidates = input.newSession ? [] : all.filter(s => s.liveState !== 'working' && !s.hidden && (!requestedCwd || s.cwd === requestedCwd) && (s.harness !== 'gemini' || Boolean(s.cwd)) && (chosen ? s.harness === input.harness : pickable.includes(s.harness)));
@@ -918,11 +924,96 @@ async function sendExchange({ kind, from, to, message, prompt, agentPrompt, targ
   broadcast('exchanges', {});
   return { exchange, task };
 }
+// Teams (server/team.js): one member's turn. It continues that member's own session, so it remembers the earlier turns.
+const taskById = id => tasks.find(t => t.id === id);
+const memberBusy = (team, member) => team.tasks.some(entry => entry.member === member && ['running', 'queued', 'cancelling'].includes(taskById(entry.id)?.status));
+function runMember(team, member, prompt, agentPrompt, extra = {}) {
+  const { harness, name, model = '' } = MEMBERS[member];
+  syncTeam(team);
+  const id = team.sessions[member];
+  const route = { harness, session:id ? { id, harness, nativeId:id.slice(harness.length + 1), cwd:team.cwd, liveState:'history' } : null, reason:`${name} works on a team led by ${MEMBERS[team.lead].name}`, source:'team' };
+  const chosen = model || modelConfig(harness, settings.modelRouting).defaultModel || '';
+  const task = startTask({ prompt, agentPrompt, skipPermissions:team.skipPermissions, ...extra, team:{ env:teamEnv(team, member), args:memberArgs(member, shedCli, team.skipPermissions && !team.plan) } }, route, { model:chosen, reason:`${name}'s model on this team`, source:'team' }, team.cwd);
+  Object.assign(task, { teamId:team.id, member, ...(team.branch ? { branch:team.branch, project:team.project } : {}) }); saveTasks();
+  team.tasks.push({ id:task.id, member }); teams.save();
+  broadcast('comparisons', {});
+  return task;
+}
+function syncTeam(team) {
+  for (const { id, member } of team.tasks) { const task = taskById(id); if (task?.sessionId) team.sessions[member] = task.sessionId; }
+}
+function askMember({ team, member:from }, to, message) {
+  syncExchanges();
+  const open = exchanges.open(), me = seat(team, from), other = team.members.includes(to) ? seat(team, to) : null;
+  const why = !other ? `There is no ${String(to).slice(0, 40)} on this team. Members: ${team.members.filter(m => m !== from).join(', ')}.`
+    : team.stopped ? 'The person stopped this team. End your work now.'
+    : refusal({ from:me, to:other, open, recent:exchanges.sentWithin(me.id, 3600000) }) || (memberBusy(team, to) ? `${MEMBERS[to].name} is still busy with another message. Try again in a minute, or go on without it.` : '');
+  if (why) return { error:why };
+  const task = runMember(team, to, `↔ From ${MEMBERS[from].name}: ${message}`, memberPrompt(team, from, to, team.plan ? planModePrompt(message) : message, shedCli));
+  const exchange = exchanges.add({ id:crypto.randomUUID().slice(0, 8), kind:'team', from:me.id, to:other.id, message, taskId:task.id, depth:depthFor(me.id, open), status:'sending', createdAt:new Date().toISOString() });
+  Object.assign(task, { exchangeKind:'ask', exchangeId:exchange.id }); saveTasks();
+  return { exchange:{ id:exchange.id, toLabel:MEMBERS[to].name } };
+}
+function teamDetail(team) {
+  syncTeam(team); syncExchanges();
+  const memberOf = id => id.split(':')[2];
+  return { ...teamSummary(team, taskById), prompt:team.prompt, stopped:Boolean(team.stopped),
+    turns:team.tasks.filter(entry => entry.member === team.lead && entry.said).map(entry => { const task = taskById(entry.id); return { taskId:entry.id, said:entry.said, at:entry.at, status:task?.status || 'interrupted', output:String(task?.output || '').trim().slice(-20000), error:String(task?.error || '').trim().slice(-600) }; }),
+    messages:exchanges.all().filter(x => x.from.startsWith(`team:${team.id}:`)).map(x => ({ id:x.id, from:memberOf(x.from), to:memberOf(x.to), status:x.status, message:x.message.slice(0, 4000), reply:String(x.reply || '').slice(0, 6000), error:String(x.error || '').slice(0, 400), createdAt:x.createdAt })).reverse() };
+}
+function messageLead(team, prompt, extra = {}) {
+  team.plan = extra.mode === 'plan'; // while the lead plans, nobody on the team changes files
+  const task = runMember(team, team.lead, prompt, leadPrompt(team, team.plan ? planModePrompt(prompt) : prompt, shedCli), extra);
+  Object.assign(team.tasks.at(-1), { said:prompt, at:task.createdAt }); teams.save();
+  return task;
+}
+async function teamRoute(req, res, pathname) {
+  if (pathname === '/api/teams' && req.method === 'POST') {
+    const input = await body(req);
+    const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+    if (!prompt || prompt.length > 20000) return send(res, 400, { error:'Prompt must be between 1 and 20,000 characters.' });
+    const choice = teamChoice(input);
+    if (choice.error) return send(res, 400, choice);
+    const health = healthFor(Object.keys(harnessHealth() || {}).length ? harnessHealth() : await checkHealth(), input.skipPermissions);
+    const missing = choice.members.find(m => health[MEMBERS[m].harness]?.state !== 'ready');
+    if (missing) { const { state, detail = '' } = health[MEMBERS[missing].harness] || {}; return send(res, 400, { error:state === 'needs_permission' ? detail : `${MEMBERS[missing].name} is not ready. ${detail}`.trim() }); }
+    let cwd = '';
+    try { cwd = chosenFolder(input) || autoWorkspace(prompt, false); } catch (error) { return send(res, 400, { error:error.message }); }
+    const own = input.ownBranch !== false && settings.ownBranch !== false ? await sessionWorktree(cwd, prompt) : null;
+    if (own) cwd = own.path;
+    else { const cp = await captureCheckpoint(cwd, { sessionId:'', label:`Before: ${titleFor(prompt)}`, kind:'pre-turn' }).catch(() => null); if (cp) checkpoints.add(cp); }
+    const team = teams.add({ id:crypto.randomUUID().slice(0, 8), token:crypto.randomBytes(18).toString('base64url'), title:titleFor(prompt), prompt, ...choice, cwd, ...(own ? { branch:own.branch, project:own.project } : {}), skipPermissions:Boolean(input.skipPermissions), sessions:{}, tasks:[], createdAt:new Date().toISOString() });
+    const attachments = Array.isArray(input.attachments) ? input.attachments.filter(id => typeof id === 'string' && UPLOAD_ID.test(id)).slice(0, 10) : [];
+    messageLead(team, prompt, { attachments, mode:input.mode === 'plan' ? 'plan' : 'build' });
+    return send(res, 201, { team:teamDetail(team) });
+  }
+  const match = pathname.match(/^\/api\/teams\/([\w-]{1,40})(?:\/(message|stop))?$/);
+  const team = match && teams.get(match[1]);
+  if (!team) return send(res, 404, { error:'There is no team with that id.' });
+  if (!match[2] && req.method === 'GET') return send(res, 200, { team:teamDetail(team) });
+  if (match[2] === 'message' && req.method === 'POST') {
+    const { prompt = '' } = await body(req);
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 20000) return send(res, 400, { error:'Prompt must be between 1 and 20,000 characters.' });
+    if (memberBusy(team, team.lead)) return send(res, 409, { error:`${MEMBERS[team.lead].name} is still working. Wait for the answer, or stop the team first.` });
+    team.stopped = false;
+    messageLead(team, prompt.trim());
+    return send(res, 201, { team:teamDetail(team) });
+  }
+  if (match[2] === 'stop' && req.method === 'POST') {
+    team.stopped = true; teams.save(); // first, so no member can start another one meanwhile
+    for (const { id } of team.tasks) { const child = active.get(id); if (child) { updateTask(taskById(id), { status:'cancelling' }); killTree(child.pid); } }
+    broadcast('comparisons', {});
+    return send(res, 200, { team:teamDetail(team) });
+  }
+  return send(res, 404, { error:'Unknown team action.' });
+}
 const sessionState = s => s.liveState === 'working' ? 'working' : s.liveState === 'asking' ? 'waiting for its person to answer a question' : 'open, idle';
 async function agentRoute(req, res, pathname) {
   await refreshProcesses(); // the asking command started a moment ago
   if (pathname === '/api/agent/sessions' && req.method === 'POST') {
     const input = await body(req);
+    const mate = teams.caller(input.team);
+    if (mate) return send(res, 200, { sessions:mate.team.members.map(m => ({ id:m, you:m === mate.member, label:MEMBERS[m].name, project:projectLabel(mate.team.cwd), title:MEMBERS[m].skill, state:memberBusy(mate.team, m) ? 'working' : 'free' })) });
     const me = callerSession(Number(input.pid), input.cwd);
     const list = sessions(true).filter(s => s.liveState !== 'history' && TALKERS.includes(s.harness));
     return send(res, 200, { sessions:list.map(s => ({ id:s.id, you:s.id === me?.id, label:label[s.harness] || s.harness, project:projectLabel(s.cwd), title:s.title, state:sessionState(s) })) });
@@ -931,6 +1022,8 @@ async function agentRoute(req, res, pathname) {
     const input = await body(req);
     const message = typeof input.message === 'string' ? input.message.trim().slice(0, 20000) : '';
     if (!message) return send(res, 400, { error:'Say what to send.' });
+    const mate = teams.caller(input.team);
+    if (mate) { const asked = askMember(mate, input.to, message); return send(res, asked.error ? 409 : 201, asked); }
     const list = sessions(true);
     const from = callerSession(Number(input.pid), input.cwd), to = list.find(s => s.id === input.to);
     const open = exchanges.open();
@@ -945,7 +1038,7 @@ async function agentRoute(req, res, pathname) {
     const exchange = exchanges.get(match[1]);
     if (!exchange) return send(res, 404, { error:'There is no exchange with that id.' });
     const to = sessions().find(s => s.id === exchange.to);
-    return send(res, 200, { exchange:{ id:exchange.id, status:exchange.status, reply:exchange.reply || '', error:exchange.error || '', toLabel:to ? describe(to) : 'the other session' } });
+    return send(res, 200, { exchange:{ id:exchange.id, status:exchange.status, reply:exchange.reply || '', error:exchange.error || '', toLabel:to ? describe(to) : MEMBERS[exchange.to.split(':')[2]]?.name || 'the other session' } });
   }
   return send(res, 404, { error:'Unknown command.' });
 }
@@ -1093,7 +1186,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
     queueCodexTask(task, route.session);
     return task;
   }
-  if ((harness === 'claude' && process.env.LAYA_HEADLESS_CLAUDE !== '1') || (harness === 'codex' && process.env.LAYA_HEADLESS_CODEX !== '1') || (harness === 'antigravity' && process.env.LAYA_HEADLESS_ANTIGRAVITY !== '1')) {
+  if ((harness === 'claude' && !input.team && process.env.LAYA_HEADLESS_CLAUDE !== '1') || (harness === 'codex' && process.env.LAYA_HEADLESS_CODEX !== '1') || (harness === 'antigravity' && process.env.LAYA_HEADLESS_ANTIGRAVITY !== '1')) {
     startTerminalTask(task, route, modelDecision, cwd, agentPrompt, Boolean(input.skipPermissions));
     return task;
   }
@@ -1101,7 +1194,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
   const modelArgs = modelDecision.model ? ['--model', modelDecision.model] : [];
   function buildArgs(resumeSession, promptText) {
     if (harness === 'codex') return resumeSession ? ['exec', 'resume', '--json', '--skip-git-repo-check', ...modelArgs, resumeSession.nativeId, '-'] : ['exec', '--json', '--skip-git-repo-check', ...modelArgs, '-C', cwd, '-'];
-    if (harness === 'claude') return ['-p', promptText, '--output-format', 'stream-json', '--verbose', ...(mode === 'plan' ? ['--permission-mode', 'plan'] : []), ...modelArgs, ...(resumeSession ? ['--resume', resumeSession.nativeId] : [])];
+    if (harness === 'claude') return ['-p', promptText, '--output-format', 'stream-json', '--verbose', ...(mode === 'plan' ? ['--permission-mode', 'plan'] : []), ...modelArgs, ...(resumeSession ? ['--resume', resumeSession.nativeId] : []), ...(input.team?.args || [])]; // last: --allowedTools takes every word after it
     if (harness === 'gemini') return ['-p', promptText, '-o', 'stream-json', ...modelArgs, ...(resumeSession ? ['--resume', resumeSession.nativeId] : [])];
     if (harness === 'kimi') return [`--prompt=${promptText}`, '--output-format', 'stream-json', ...modelArgs, ...(resumeSession ? ['--session', resumeSession.nativeId] : [])];
     if (harness === 'pi') return ['-p', '--mode', 'json', ...modelArgs, ...(resumeSession ? ['--session', resumeSession.file] : []), promptText];
@@ -1114,7 +1207,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
   function launch(resumeSession, promptText, retried = false) {
     const args = buildArgs(resumeSession, harness === 'codex' ? promptText : fitPrompt(promptText, path.join(dataDir, 'prompts', `${task.id}.full.md`)));
     let child;
-    try { child = spawnCommand(command, args, { cwd, env: { ...process.env, NO_COLOR: '1' }, stdio: ['pipe', 'pipe', 'pipe'] }); }
+    try { child = spawnCommand(command, args, { cwd, env: { ...process.env, NO_COLOR: '1', ...input.team?.env }, stdio: ['pipe', 'pipe', 'pipe'] }); }
     catch (error) { updateTask(task, { status:'failed', error:error.message, updatedAt:new Date().toISOString() }); return; }
     active.set(task.id, child);
     if (harness === 'codex') child.stdin.end(promptText); else child.stdin.end();
@@ -1153,6 +1246,7 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
         item.type === 'message_end' && item.message?.role === 'assistant' ? item.message.content?.map?.(part => part.text || '').join(' ') :
         item.type === 'text' ? item.part?.text : null;
       if (message) task.output += (typeof message === 'string' ? message : JSON.stringify(message)) + '\n\n';
+      if (item.type === 'result' && item.is_error) task.error += (typeof item.result === 'string' ? item.result : 'The agent stopped with an error.') + '\n';
       if (item.type === 'error') task.error += (item.message || JSON.stringify(item)) + '\n';
       task.output = task.output.slice(-120000);
       task.updatedAt = new Date().toISOString();
@@ -1427,9 +1521,9 @@ const server = http.createServer(async (req, res) => {
       // Everything the app needs to open, in one round trip: who you are, sessions, tasks, harness health and models.
       // The list versions match what /api/sessions and /api/tasks give, so the next poll answers "same".
       refreshQueuedTasks(); syncExchanges(); syncComparisons();
-      const sessionList = JSON.stringify({ sessions:sessions().map(publicSession) }), taskList = JSON.stringify({ tasks:tasks.slice(0, 60).map(taskSummary), exchanges:exchanges.all().slice(0, 40).map(exchangeSummary) });
+      const sessionList = JSON.stringify({ sessions:sessions().map(publicSession) }), taskList = JSON.stringify({ tasks:tasks.slice(0, 60).map(taskSummary), exchanges:exchanges.all().filter(x => x.kind !== 'team').slice(0, 40).map(exchangeSummary) });
       const cached = harnessHealth(), health = Object.keys(cached || {}).length ? cached : await checkHealth();
-      return writeJson(res, 200, `{"me":${JSON.stringify(meInfo(req))},"sessions":${sessionList.slice(12, -1)},"sessionsV":"${versionOf(sessionList)}","tasks":${taskList.slice(9, taskList.indexOf(',"exchanges":'))},"exchanges":${taskList.slice(taskList.indexOf(',"exchanges":') + 13, -1)},"tasksV":"${versionOf(taskList)}","comparisons":${JSON.stringify(comparisons.all().slice(0, 20).map(compareSummary))},"harnesses":${JSON.stringify(health)},"models":${JSON.stringify(Object.fromEntries(harnesses.map(harness => [harness, modelConfig(harness, settings.modelRouting)])))}}`);
+      return writeJson(res, 200, `{"me":${JSON.stringify(meInfo(req))},"sessions":${sessionList.slice(12, -1)},"sessionsV":"${versionOf(sessionList)}","tasks":${taskList.slice(9, taskList.indexOf(',"exchanges":'))},"exchanges":${taskList.slice(taskList.indexOf(',"exchanges":') + 13, -1)},"tasksV":"${versionOf(taskList)}","comparisons":${JSON.stringify(comparisons.all().slice(0, 20).map(compareSummary))},"teams":${JSON.stringify(teams.all().slice(0, 20).map(team => teamSummary(team, taskById)))},"harnesses":${JSON.stringify(health)},"models":${JSON.stringify(Object.fromEntries(harnesses.map(harness => [harness, modelConfig(harness, settings.modelRouting)])))}}`);
     }
     if (pathname === '/api/me' && req.method === 'GET') return send(res, 200, meInfo(req));
     // Remote access (Tailscale, own Cloudflare Named Tunnel, Quick Tunnel, custom URL, or local only).
@@ -1572,9 +1666,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await listIssues(cwd, { fresh:query.get('fresh') === '1' }));
     }
     // Fan-out & Compare: launch the same prompt across 2–4 harnesses in parallel isolated worktrees and pick a winner.
+    if (pathname === '/api/teams' || pathname.startsWith('/api/teams/')) return teamRoute(req, res, pathname);
     if (pathname === '/api/comparisons' && req.method === 'GET') {
       refreshQueuedTasks(); syncComparisons();
-      return sendVersioned(req, res, { comparisons:comparisons.all().slice(0, 25).map(compareSummary) });
+      return sendVersioned(req, res, { comparisons:comparisons.all().slice(0, 25).map(compareSummary), teams:teams.all().slice(0, 20).map(team => teamSummary(team, taskById)) });
     }
     const comparePickMatch = pathname.match(/^\/api\/comparisons\/([\w-]{1,40})\/pick$/);
     if (comparePickMatch && req.method === 'POST') {
@@ -1636,14 +1731,8 @@ const server = http.createServer(async (req, res) => {
       const notReady = chosen.filter(h => health[h]?.state !== 'ready');
       if (notReady.length) return send(res, 400, { error:health[notReady[0]]?.state === 'needs_permission' ? health[notReady[0]].detail : `Not ready: ${notReady.join(', ')}.` });
       const attachmentIds = Array.isArray(input.attachments) ? input.attachments.filter(id => typeof id === 'string' && UPLOAD_ID.test(id)).slice(0, 10) : [];
-      const baseCwdInput = typeof input.cwd === 'string' && sessions().some(s => s.cwd === input.cwd) ? input.cwd : '';
-      let baseCwd = baseCwdInput;
-      if (input.newWorkspace) {
-        const name = String(input.newWorkspace).trim();
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,59}$/.test(name) || name === '.' || name === '..') return send(res, 400, { error:'Workspace names must be 1–60 letters, numbers, spaces, dots, dashes, or underscores.' });
-        baseCwd = path.join(os.homedir(), 'Shed Workspaces', name);
-        fs.mkdirSync(baseCwd, { recursive:true });
-      }
+      let baseCwd = '';
+      try { baseCwd = chosenFolder(input); } catch (error) { return send(res, 400, { error:error.message }); }
       const isGitRepo = baseCwd ? Boolean(await repoRoot(baseCwd)) : false;
       const sharedAttachments = attachmentIds.length ? uploads.place(attachmentIds, baseCwd || '') : [];
       const compId = crypto.randomUUID().slice(0, 8);
@@ -2015,7 +2104,7 @@ const server = http.createServer(async (req, res) => {
       const { route, model } = await planTask({ ...input, prompt:input.prompt.slice(0, 20000), harness:'auto', newSession:false });
       return send(res, 200, { route: { harness:route.session?.harness || route.harness, handoff:Boolean(route.handoff), reason:route.reason, fallbackReason:route.fallbackReason || '', confidence:route.score ?? null, source:route.source, model:model.model, modelSource:model.source, modelReason:model.reason } });
     }
-    if (pathname === '/api/tasks' && req.method === 'GET') { refreshQueuedTasks(); syncExchanges(); syncComparisons(); return sendVersioned(req, res, { tasks: tasks.slice(0, 60).map(taskSummary), exchanges:exchanges.all().slice(0, 40).map(exchangeSummary) }); }
+    if (pathname === '/api/tasks' && req.method === 'GET') { refreshQueuedTasks(); syncExchanges(); syncComparisons(); return sendVersioned(req, res, { tasks: tasks.slice(0, 60).map(taskSummary), exchanges:exchanges.all().filter(x => x.kind !== 'team').slice(0, 40).map(exchangeSummary) }); }
     // Introducing two sessions: the first is told how to reach the second, with the person's note on what to work out.
     if (pathname === '/api/exchanges/introduce' && req.method === 'POST') {
       const input = await body(req);

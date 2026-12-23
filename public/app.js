@@ -1,6 +1,6 @@
 import { renderMarkdown } from './markdown.js';
 import { cleanTextForSpeech, splitSpeechChunks, mergeTranscript, pickPreferredVoice, detectSpeechSupport, loadVoicePrefs, saveVoicePrefs } from './voice.js';
-const state = { sessions: [], tasks: [], comparisons: [], available: {}, health: {}, view: 'inbox', filter: 'all', selectedSession: null, selectedTask: null, selectedComparison: null, sessionMessages: [], composerMode: 'single', runMode: 'build', compareHarnesses: new Set(), queueItems: [], previewTimer: null };
+const state = { sessions: [], tasks: [], comparisons: [], teams: [], team: { lead:'claude', members:new Set(['claude', 'kimi', 'perplexity']) }, selectedTeam: null, available: {}, health: {}, view: 'inbox', filter: 'all', selectedSession: null, selectedTask: null, selectedComparison: null, sessionMessages: [], composerMode: 'single', runMode: 'build', compareHarnesses: new Set(), queueItems: [], previewTimer: null };
 // Messages sent from Shed, shown in the conversation until the session's transcript records them.
 state.pending = [];
 state.v = {}; // last version of each polled resource
@@ -57,7 +57,7 @@ async function api(url, options = {}) {
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { data });
   return data;
 }
-function symbol(harness) { return `<span class="harness-symbol ${escapeHtml(harness)}">${({codex:'◇',claude:'✳',gemini:'✦',pi:'π',opencode:'◎',antigravity:'▲',kimi:'K'})[harness] || '?'}</span>`; }
+function symbol(harness) { return `<span class="harness-symbol ${escapeHtml(harness)}">${({codex:'◇',claude:'✳',gemini:'✦',pi:'π',opencode:'◎',antigravity:'▲',kimi:'K',perplexity:'P'})[harness] || '?'}</span>`; }
 function showFeedback(message) { const el = $('#feedback'); el.textContent = message; el.classList.remove('hidden'); setTimeout(() => el.classList.add('hidden'), 6000); }
 const pairCode = (() => { const match = location.hash.match(/^#pair=([\w-]{10,})$/); if (match) history.replaceState(null, '', location.pathname + location.search); return match?.[1] || ''; })();
 let waitTimer = null;
@@ -415,6 +415,7 @@ function render() {
   const desk = live.length ? live.map(agentCard).join('') : `<div class="agent-empty">${agentSvg('pi', 'open')}<div><strong>No agents at their desks</strong><p>Start a session from the sidebar's + and it will show up here.</p></div></div>`;
   const deskPrint = fingerprint(desk);
   if ($('#active-sessions').dataset.print !== deskPrint) { $('#active-sessions').innerHTML = desk; $('#active-sessions').dataset.print = deskPrint; } // rebuilding every refresh would restart the animations
+  renderTeams();
   renderComparisons();
   renderTalk();
   $('#recent-sessions').innerHTML = shown.filter(s => s.liveState === 'history').slice(0,6).map(sessionRow).join('') || '<div class="table-empty">No previous desktop sessions found yet.</div>';
@@ -464,7 +465,7 @@ function renderSessionList() {
 function renderActivity() {
   $('#activity-list').innerHTML = state.tasks.length ? state.tasks.map(t => `<div class="activity-item" data-task="${escapeHtml(t.id)}">${symbol(t.harness)}<div class="activity-main"><strong>${escapeHtml(t.title)}</strong><small>${escapeHtml(projectName(t.cwd))} · ${escapeHtml(t.model || 'default model')} (${escapeHtml(t.modelSource || 'harness-default')}) · ${escapeHtml(t.routeSource || 'local')} route · ${relative(t.createdAt)}</small></div><span class="badge ${escapeHtml(t.status)}">${escapeHtml(t.status)}</span></div>`).join('') : '<div class="empty-panel"><span class="empty-symbol">◷</span><div><strong>No tasks yet</strong><p>Sessions you start through Shed will appear here.</p></div></div>';
 }
-async function refresh() { if (document.hidden) return; try { const [s,t,c] = await Promise.all([api(`/api/sessions?v=${state.v.sessions || ''}`), api(`/api/tasks?v=${state.v.tasks || ''}`), api(`/api/comparisons?v=${state.v.comparisons || ''}`)]); let changed = false; if (!s.same) { state.sessions = s.sessions; state.v.sessions = s.v; changed = true; } if (!t.same) { state.tasks = t.tasks; state.exchanges = t.exchanges || []; state.v.tasks = t.v; changed = true; } if (!c.same) { state.comparisons = c.comparisons || []; state.v.comparisons = c.v; changed = true; } if (changed) { renderProjects(); render(); } if (state.selectedTask) openTask(state.selectedTask, true); if (state.selectedSession) openSession(state.selectedSession.id, true); if (state.selectedComparison) openComparison(state.selectedComparison, true); } catch (error) { if (error.message === 'Authentication required.') showAuth(); } }
+async function refresh() { if (document.hidden) return; try { const [s,t,c] = await Promise.all([api(`/api/sessions?v=${state.v.sessions || ''}`), api(`/api/tasks?v=${state.v.tasks || ''}`), api(`/api/comparisons?v=${state.v.comparisons || ''}`)]); let changed = false; if (!s.same) { state.sessions = s.sessions; state.v.sessions = s.v; changed = true; } if (!t.same) { state.tasks = t.tasks; state.exchanges = t.exchanges || []; state.v.tasks = t.v; changed = true; } if (!c.same) { state.comparisons = c.comparisons || []; state.teams = c.teams || []; state.v.comparisons = c.v; changed = true; } if (changed) { renderProjects(); render(); } if (state.selectedTask) openTask(state.selectedTask, true); if (state.selectedSession) openSession(state.selectedSession.id, true); if (state.selectedComparison) openComparison(state.selectedComparison, true); if (state.selectedTeam) openTeam(state.selectedTeam, true); } catch (error) { if (error.message === 'Authentication required.') showAuth(); } }
 // Live status: the PC pushes Typing / Waiting / Needs your OK, device approvals and remote status changes as they happen.
 // Tracks server heartbeats so waking a phone from sleep immediately detects a dropped stream and reconnects cleanly.
 let lastEventAt = 0;
@@ -509,7 +510,7 @@ setInterval(() => { if (!document.hidden && $('#auth-screen').classList.contains
 const BOOT_CACHE = 'shed-boot';
 function applyBoot(boot, fromCache = false) {
   Object.assign(state, boot.me);
-  state.sessions = boot.sessions; state.tasks = boot.tasks; state.exchanges = boot.exchanges || []; state.comparisons = boot.comparisons || []; state.health = boot.harnesses || {};
+  state.sessions = boot.sessions; state.tasks = boot.tasks; state.exchanges = boot.exchanges || []; state.comparisons = boot.comparisons || []; state.teams = boot.teams || []; state.health = boot.harnesses || {};
   if (!fromCache) { state.v.sessions = boot.sessionsV; state.v.tasks = boot.tasksV; }
   modelState.configs = boot.models;
   hideAuth(); renderHarnesses(); renderHarnessAvailability(); updateHarnessReadiness(); syncPhoneHarness();
@@ -527,10 +528,11 @@ async function init() {
     const requestedView = new URL(location.href).searchParams.get('view'); if (['sessions','activity','settings'].includes(requestedView)) setView(requestedView);
   } catch (error) { if (error.message === 'Authentication required.') { forgetBoot(); showAuth(); } else showFeedback(error.message); }
 }
-async function previewRoute() { if (state.composerMode === 'compare') { $('#route-preview').classList.add('hidden'); return; } const prompt = $('#prompt').value.trim(); if (prompt.length < 9) { $('#route-preview').classList.add('hidden'); return; } try { const selectedProject = $('#project-select').value; const data = await api('/api/route', { method:'POST', body:JSON.stringify({prompt, harness:$('#harness-select').value, model:$('#model-select').value, cwd:selectedProject === '__new__' ? '' : selectedProject, newWorkspace:selectedProject === '__new__' ? $('#new-workspace').value : '', newSession:true}) }); if ($('#prompt').value.trim() !== prompt) return; const route = data.route; $('#route-preview').innerHTML = `<span class="route-symbol">✦</span><span><b>Local preview:</b> New ${escapeHtml(route.harness)} session · ${escapeHtml(route.reason)} · ${escapeHtml(route.model || 'harness default')} model</span>`; $('#route-preview').classList.remove('hidden'); } catch { $('#route-preview').classList.add('hidden'); } }
+async function previewRoute() { if (state.composerMode !== 'single') { $('#route-preview').classList.add('hidden'); return; } const prompt = $('#prompt').value.trim(); if (prompt.length < 9) { $('#route-preview').classList.add('hidden'); return; } try { const selectedProject = $('#project-select').value; const data = await api('/api/route', { method:'POST', body:JSON.stringify({prompt, harness:$('#harness-select').value, model:$('#model-select').value, cwd:selectedProject === '__new__' ? '' : selectedProject, newWorkspace:selectedProject === '__new__' ? $('#new-workspace').value : '', newSession:true}) }); if ($('#prompt').value.trim() !== prompt) return; const route = data.route; $('#route-preview').innerHTML = `<span class="route-symbol">✦</span><span><b>Local preview:</b> New ${escapeHtml(route.harness)} session · ${escapeHtml(route.reason)} · ${escapeHtml(route.model || 'harness default')} model</span>`; $('#route-preview').classList.remove('hidden'); } catch { $('#route-preview').classList.add('hidden'); } }
 async function sendTask(prompt, options = {}) {
   if (!options.sessionId && !options.phone && state.composerMode === 'compare') return sendComparison(prompt);
-  const attachKey = options.sessionId ? 'followup' : options.phone ? 'phone' : 'new', files = attached[attachKey]; if (files.some(f => f.status === 'uploading')) { showFeedback('Wait for the files to finish uploading.'); return false; } if (!prompt.trim() && !files.length) return; const button = options.sessionId ? $('#followup-send') : $('#send-button'); button.disabled = true; try { const selectedProject = $('#project-select').value; const isNew = !options.sessionId; if (files.some(f => f.status === 'failed')) throw new Error('Remove the files that failed to upload, then send again.'); const runMode = options.mode || (options.sessionId ? ($('#followup-mode')?.value || 'build') : state.runMode); const resp = await api('/api/tasks', { method:'POST', body:JSON.stringify({ prompt, mode:runMode, queueIfBusy:Boolean(options.sessionId), harness:options.harness || $('#harness-select').value, model:options.model ?? (options.sessionId ? $('#followup-model').value : $('#model-select').value), cwd:options.cwd ?? (selectedProject === '__new__' ? '' : selectedProject), newWorkspace:isNew && selectedProject === '__new__' ? $('#new-workspace').value : '', newSession:isNew, sessionId:options.sessionId || null, followup:options.followup || 'auto', attachments:files.map(f => f.id), skipPermissions:options.sessionId ? $('#followup-skip').checked : $('#skip-permissions').checked }) }); attached[attachKey] = []; renderAttachments(attachKey); $('#prompt').value = ''; $('#followup-prompt').value = ''; $('#followup-prompt').style.height = ''; state.followupPreviewKey = null; $('#followup-preview').classList.add('hidden'); $('#new-workspace').value = ''; $('#route-preview').classList.add('hidden');
+  if (!options.sessionId && (options.phone ? $('#phone-harness').value === 'team' : state.composerMode === 'team')) return sendTeam(prompt, options.phone ? 'phone' : 'new');
+  const attachKey = options.sessionId ? 'followup' : options.phone ? 'phone' : 'new', files = attached[attachKey]; if (files.some(f => f.status === 'uploading')) { showFeedback('Wait for the files to finish uploading.'); return false; } if (!prompt.trim() && !files.length) return; const button = options.sessionId ? $('#followup-send') : $('#send-button'); button.disabled = true; try { const selectedProject = $('#project-select').value; const isNew = !options.sessionId; if (files.some(f => f.status === 'failed')) throw new Error('Remove the files that failed to upload, then send again.'); const runMode = options.mode || (options.sessionId ? ($('#followup-mode')?.value || 'build') : state.runMode); const resp = await api('/api/tasks', { method:'POST', body:JSON.stringify({ prompt, mode:runMode, queueIfBusy:Boolean(options.sessionId), harness:options.harness || $('#harness-select').value, model:options.model ?? (options.sessionId ? $('#followup-model').value : $('#model-select').value), cwd:options.cwd ?? (selectedProject === '__new__' ? '' : selectedProject), newWorkspace:isNew && selectedProject === '__new__' ? $('#new-workspace').value : '', newSession:isNew, sessionId:options.sessionId || null, followup:options.followup || 'auto', attachments:files.map(f => f.id), skipPermissions:options.sessionId ? $('#followup-skip').checked : $('#skip-permissions').checked }) }); attached[attachKey] = []; renderAttachments(attachKey); for (const box of [$('#prompt'), $('#followup-prompt')]) if (box.value.trim() === prompt.trim()) box.value = ''; $('#followup-prompt').style.height = ''; state.followupPreviewKey = null; $('#followup-preview').classList.add('hidden'); $('#new-workspace').value = ''; $('#route-preview').classList.add('hidden');
   if (resp.queued && options.sessionId) { state.queueItems = resp.items || []; renderSessionQueue(); showFeedback('Queued — will run automatically when this turn finishes.'); return true; }
   const { task } = resp;
   if (options.sessionId && !task.handoffFrom) { state.pending.push({ taskId:task.id, sessionId:options.sessionId, text:prompt.trim(), at:Date.now() }); state.pinBottom = true; await refresh(); return true; }
@@ -907,6 +909,7 @@ function reviewOptionsFor(session) {
 }
 function renderChanges() {
   const c = state.changes, d = c.data, box = $('#drawer-changes'), session = state.selectedSession;
+  if (!session || !d) return; // a slow git answer came after the drawer closed or moved to another session
   box.dataset.drawn = '1';
   if (d.removed) { box.innerHTML = '<div class="files-empty">This worktree was removed.</div>'; return; }
   if (!d.repo) { box.innerHTML = '<div class="files-empty">This project is not a git repository, so there are no changes to review.</div>'; return; }
@@ -1179,10 +1182,11 @@ $('#drawer-changes').addEventListener('click', async e => {
   const steps = action === 'push' && !nothing ? 'ship-no-pr' : action;
   $$('#ship-box button').forEach(b => { b.disabled = true; });
   showFeedback({ commit:'Committing…', push:'Pushing…', 'ship-no-pr':'Committing and pushing…', ship:'Committing, pushing and opening the pull request…' }[steps]);
+  const base = changesBase(); // both steps are for this session, also if another one is opened meanwhile
   try {
     let result;
-    if (steps === 'ship-no-pr') { await api(`${changesBase()}/git`, { method:'POST', body:JSON.stringify({ action:'commit', message, verify }), timeout:120000 }); result = await api(`${changesBase()}/git`, { method:'POST', body:JSON.stringify({ action:'push' }), timeout:120000 }); }
-    else result = await api(`${changesBase()}/git`, { method:'POST', body:JSON.stringify({ action, message, verify, draft:$('#pr-draft')?.checked }), timeout:120000 });
+    if (steps === 'ship-no-pr') { await api(`${base}/git`, { method:'POST', body:JSON.stringify({ action:'commit', message, verify }), timeout:120000 }); result = await api(`${base}/git`, { method:'POST', body:JSON.stringify({ action:'push' }), timeout:120000 }); }
+    else result = await api(`${base}/git`, { method:'POST', body:JSON.stringify({ action, message, verify, draft:$('#pr-draft')?.checked }), timeout:120000 });
     c.data = result.changes; c.v = ''; c.diffs.clear(); c.open.clear(); renderChanges();
     if (result.pr?.url) { showFeedback(result.pr.existing ? 'Pushed. The pull request is updated.' : 'Pull request opened.'); loadPr(true); }
     else showFeedback(result.push ? `Pushed ${result.push.branch}.` : `Committed ${result.commit?.sha || ''}.`);
@@ -1286,7 +1290,7 @@ async function loadTerminal(reset = false) {
   } catch (error) { view.textContent = error.message; }
 }
 function openDrawer() { $('#detail-drawer').classList.remove('hidden'); $('#drawer-backdrop').classList.remove('hidden'); }
-function closeDrawer() { $('#detail-drawer').classList.remove('wide'); state.selectedSession = null; state.selectedTask = null; state.selectedComparison = null; state.login = null; $('#detail-drawer').classList.remove('login-mode'); $('#detail-drawer').classList.add('hidden'); $('#drawer-backdrop').classList.add('hidden'); }
+function closeDrawer() { $('#detail-drawer').classList.remove('wide'); state.selectedSession = null; state.selectedTask = null; state.selectedComparison = null; state.selectedTeam = null; state.login = null; $('#detail-drawer').classList.remove('login-mode'); $('#detail-drawer').classList.add('hidden'); $('#drawer-backdrop').classList.add('hidden'); }
 // A sent message stays visible below the conversation, with its delivery state, until the transcript shows it.
 function pendingMessages(session, messages) {
   const recorded = new Set(messages.filter(m => m.role === 'user').map(m => m.text.replace(/\s+/g, ' ').trim()));
@@ -1322,7 +1326,7 @@ async function openSession(id, silent = false) {
     if (!silent) { state.followupPreviewKey = null; $('#followup-preview').classList.add('hidden'); $('#followup-route').value = 'auto'; $('#followup-model').value = ''; }
     state.selectedSession = session;
     state.selectedTask = null;
-    state.selectedComparison = null;
+    state.selectedComparison = null; state.selectedTeam = null;
     state.sessionMessages = messages;
     $('#end-session').classList.toggle('hidden', !session.canEnd);
     $('#drawer-voice-btn')?.classList.remove('hidden');
@@ -1339,7 +1343,8 @@ async function openSession(id, silent = false) {
     // Left alone while the picker is in use, so a refresh never closes it or undoes a pick in progress.
     if (permissions.dataset.line !== line && !permissions.querySelector('select:focus, select:disabled')) { permissions.innerHTML = line; permissions.dataset.line = line; }
     permissions.classList.toggle('hidden', !line);
-    const changed = setDrawerContent(`<header class="chat-head"><h2 class="drawer-title">${escapeHtml(projectName(session.cwd) || 'Untitled project')}</h2><p class="chat-topic" title="${escapeHtml(session.title)}">${escapeHtml(topicLine(session.title))}</p><div class="drawer-path">${escapeHtml(session.cwd || 'Unknown folder')} · updated ${relative(session.updatedAt)}</div>${sessionTalk(session)}</header>${messages.length ? messages.map((m, idx) => messageHtml(m, session, idx)).join('') : '<div class="table-empty">No messages found in this session record.</div>'}${pendingMessages(session, messages)}`, !silent);
+    const lastTask = state.tasks.find(t => t.sessionId === session.id), planReady = lastTask?.mode === 'plan' && lastTask.status === 'completed';
+    const changed = setDrawerContent(`<header class="chat-head"><h2 class="drawer-title">${escapeHtml(projectName(session.cwd) || 'Untitled project')}</h2><p class="chat-topic" title="${escapeHtml(session.title)}">${escapeHtml(topicLine(session.title))}</p><div class="drawer-path">${escapeHtml(session.cwd || 'Unknown folder')} · updated ${relative(session.updatedAt)}</div>${sessionTalk(session)}</header>${messages.length ? messages.map((m, idx) => messageHtml(m, session, idx)).join('') : '<div class="table-empty">No messages found in this session record.</div>'}${pendingMessages(session, messages)}${planReady ? `<button class="send-button" id="approve-plan" type="button" data-plan-session="${escapeHtml(session.id)}">Approve &amp; execute plan ↗</button>` : ''}`, !silent);
     syncVoiceWithSession(session, messages);
     if (silent) { if (changed) content.scrollTop = state.pinBottom || stickToBottom ? content.scrollHeight : priorScroll; }
     else { state.pinBottom = true; content.scrollTop = content.scrollHeight; }
@@ -1379,7 +1384,7 @@ async function openTask(id, silent = false) {
   } catch (error) { if (!silent) showFeedback(error.message); return; }
   renderTask(state.taskDetail.task, silent);
 }
-function renderTask(task, silent = false) { const id = task.id; $('#end-session').classList.add('hidden'); $('#drawer-voice-btn')?.classList.add('hidden'); $('#open-talk').classList.add('hidden'); $('#followup-permissions').classList.add('hidden'); if (state.followTask === task.id && task.sessionId && state.sessions.some(s => s.id === task.sessionId)) { state.followTask = null; state.pinBottom = true; return openSession(task.sessionId); } if (!silent) { state.files = { key:'', list:[] }; if (task.cwd) fetchFiles(`/api/tasks/${encodeURIComponent(task.id)}`).then(() => openTask(task.id, true)); } state.selectedTask = id; state.selectedSession = null; state.selectedComparison = null; state.login = null; $('#detail-drawer').classList.remove('login-mode'); $('#drawer-harness').innerHTML = `${symbol(task.harness)} <span style="vertical-align:middle;margin-left:7px">TASK · ${escapeHtml(task.status.toUpperCase())}</span>`; const scroll = $('#drawer-content').scrollTop; const changed = setDrawerContent(`<h2 class="drawer-title">${escapeHtml(task.title)}</h2><div class="drawer-path">${escapeHtml(task.cwd)} · ${relative(task.createdAt)}</div><div class="message"><div class="message-label">ROUTING · ${escapeHtml((task.routeSource || 'local').toUpperCase())}</div><div class="message-body">${escapeHtml(task.routeReason)}${task.handoffFrom ? `\nHanded off from: ${escapeHtml(task.handoffFrom)}` : ''}${task.sessionId ? `\nSession: ${escapeHtml(task.sessionId)}` : ''}${task.waitingOn && task.status === 'running' ? `\nWaiting for your answer in its Terminal tab: ${escapeHtml(task.waitingOn)}` : ''}${task.tty ? `\nTerminal on the PC: ${escapeHtml(task.tty.replace('/dev/', ''))}${task.permissions === 'skip' ? ' · permissions skipped' : task.permissions === 'default' ? ' · asks before using tools' : " · uses that terminal's own permissions"}` : ''}${task.routeFallbackReason ? `\n${escapeHtml(task.routeFallbackReason)}` : ''}</div></div><div class="message"><div class="message-label">MODEL · ${escapeHtml((task.modelSource || 'harness-default').toUpperCase())}</div><div class="message-body">${escapeHtml(task.model || (task.modelSource === 'session' ? 'Current session model' : 'Harness default'))} · ${escapeHtml(task.modelReason || '')}${task.modelFallbackReason ? `\n${escapeHtml(task.modelFallbackReason)}` : ''}</div></div><div class="message user"><div class="message-label">YOUR PROMPT</div><div class="message-body">${escapeHtml(task.prompt)}${(task.attachments || []).length ? `<ul class="attached-paths">${task.attachments.map(p => `<li title="${escapeHtml(p)}">📎 ${escapeHtml(p.split('/').pop())}<small>${escapeHtml(p)}</small></li>`).join('')}</ul>` : ''}</div></div><div class="message"><div class="message-label">${escapeHtml(task.harness.toUpperCase())} · ${escapeHtml(task.status.toUpperCase())}</div><div class="message-body md">${task.output ? renderMarkdown(task.output) : escapeHtml(task.status === 'running' ? 'Working on it…' : 'No output yet.')}</div>${fileChips(task.output)}</div>${task.error ? `<div class="message"><div class="message-label">DETAILS</div><div class="message-body">${escapeHtml(task.error)}</div></div>` : ''}${task.delivery !== 'queue' && ['running','cancelling'].includes(task.status) ? `<button class="pill" id="cancel-task" ${task.status === 'cancelling' ? 'disabled' : ''}>Cancel task</button>` : ''}${task.mode === 'plan' && task.status === 'completed' && task.sessionId ? `<button class="send-button" id="approve-plan" data-plan-session="${escapeHtml(task.sessionId)}" style="margin-left:8px">Approve &amp; execute plan ↗</button>` : ''}${task.sessionId ? `<button class="pill" id="open-task-session" style="margin-left:8px">Open session ↗</button>` : ''}`, !silent); if (!silent) $('#drawer-content').scrollTop = 0; else if (changed) $('#drawer-content').scrollTop = scroll; $('#drawer-tabs').classList.toggle('hidden', !task.tty); $('#drawer-tabs [data-pane=terminal]').classList.toggle('hidden', !task.tty); $('#drawer-tabs [data-pane=files]').classList.add('hidden'); if (!silent || !task.tty) showPane('conversation'); $('.drawer-composer').classList.add('hidden'); if (!silent) openDrawer(); syncVoiceWithTask(task); }
+function renderTask(task, silent = false) { const id = task.id; state.selectedComparison = null; state.selectedTeam = null; $('#end-session').classList.add('hidden'); $('#drawer-voice-btn')?.classList.add('hidden'); $('#open-talk').classList.add('hidden'); $('#followup-permissions').classList.add('hidden'); if (state.followTask === task.id && task.sessionId && state.sessions.some(s => s.id === task.sessionId)) { state.followTask = null; state.pinBottom = true; return openSession(task.sessionId); } if (!silent) { state.files = { key:'', list:[] }; if (task.cwd) fetchFiles(`/api/tasks/${encodeURIComponent(task.id)}`).then(() => openTask(task.id, true)); } state.selectedTask = id; state.selectedSession = null; state.selectedComparison = null; state.login = null; $('#detail-drawer').classList.remove('login-mode'); $('#drawer-harness').innerHTML = `${symbol(task.harness)} <span style="vertical-align:middle;margin-left:7px">TASK · ${escapeHtml(task.status.toUpperCase())}</span>`; const scroll = $('#drawer-content').scrollTop; const changed = setDrawerContent(`<h2 class="drawer-title">${escapeHtml(task.title)}</h2><div class="drawer-path">${escapeHtml(task.cwd)} · ${relative(task.createdAt)}</div><div class="message"><div class="message-label">ROUTING · ${escapeHtml((task.routeSource || 'local').toUpperCase())}</div><div class="message-body">${escapeHtml(task.routeReason)}${task.handoffFrom ? `\nHanded off from: ${escapeHtml(task.handoffFrom)}` : ''}${task.sessionId ? `\nSession: ${escapeHtml(task.sessionId)}` : ''}${task.waitingOn && task.status === 'running' ? `\nWaiting for your answer in its Terminal tab: ${escapeHtml(task.waitingOn)}` : ''}${task.tty ? `\nTerminal on the PC: ${escapeHtml(task.tty.replace('/dev/', ''))}${task.permissions === 'skip' ? ' · permissions skipped' : task.permissions === 'default' ? ' · asks before using tools' : " · uses that terminal's own permissions"}` : ''}${task.routeFallbackReason ? `\n${escapeHtml(task.routeFallbackReason)}` : ''}</div></div><div class="message"><div class="message-label">MODEL · ${escapeHtml((task.modelSource || 'harness-default').toUpperCase())}</div><div class="message-body">${escapeHtml(task.model || (task.modelSource === 'session' ? 'Current session model' : 'Harness default'))} · ${escapeHtml(task.modelReason || '')}${task.modelFallbackReason ? `\n${escapeHtml(task.modelFallbackReason)}` : ''}</div></div><div class="message user"><div class="message-label">YOUR PROMPT</div><div class="message-body">${escapeHtml(task.prompt)}${(task.attachments || []).length ? `<ul class="attached-paths">${task.attachments.map(p => `<li title="${escapeHtml(p)}">📎 ${escapeHtml(p.split('/').pop())}<small>${escapeHtml(p)}</small></li>`).join('')}</ul>` : ''}</div></div><div class="message"><div class="message-label">${escapeHtml(task.harness.toUpperCase())} · ${escapeHtml(task.status.toUpperCase())}</div><div class="message-body md">${task.output ? renderMarkdown(task.output) : escapeHtml(task.status === 'running' ? 'Working on it…' : 'No output yet.')}</div>${fileChips(task.output)}</div>${task.error ? `<div class="message"><div class="message-label">DETAILS</div><div class="message-body">${escapeHtml(task.error)}</div></div>` : ''}${task.delivery !== 'queue' && ['running','cancelling'].includes(task.status) ? `<button class="pill" id="cancel-task" ${task.status === 'cancelling' ? 'disabled' : ''}>Cancel task</button>` : ''}${task.mode === 'plan' && task.status === 'completed' && task.sessionId ? `<button class="send-button" id="approve-plan" data-plan-session="${escapeHtml(task.sessionId)}" style="margin-left:8px">Approve &amp; execute plan ↗</button>` : ''}${task.sessionId ? `<button class="pill" id="open-task-session" style="margin-left:8px">Open session ↗</button>` : ''}`, !silent); if (!silent) $('#drawer-content').scrollTop = 0; else if (changed) $('#drawer-content').scrollTop = scroll; $('#drawer-tabs').classList.toggle('hidden', !task.tty); $('#drawer-tabs [data-pane=terminal]').classList.toggle('hidden', !task.tty); $('#drawer-tabs [data-pane=files]').classList.add('hidden'); if (!silent || !task.tty) showPane('conversation'); $('.drawer-composer').classList.add('hidden'); if (!silent) openDrawer(); syncVoiceWithTask(task); }
 $('#auth-form').addEventListener('submit', async e => { e.preventDefault(); try { const code = pairCode || ($('#auth-pair-code')?.value || '').trim(); const result = await api('/api/auth', { method:'POST', body:JSON.stringify({ password:$('#auth-password').value, pairCode:code }) }); $('#auth-error').textContent = ''; $('#auth-password').value = ''; if ($('#auth-pair-code')) $('#auth-pair-code').value = ''; if (result.status === 'pending') return showWaiting(result.device?.name); await init(); } catch (error) { $('#auth-error').textContent = error.message; } });
 $('#show-password-setup').addEventListener('click', () => { $('#password-setup').classList.toggle('hidden'); $('#setup-password').focus(); });
 $('#password-setup').addEventListener('submit', async e => { e.preventDefault(); const password = $('#setup-password').value; if (password !== $('#setup-password-confirm').value) { $('#auth-error').textContent = 'Passwords do not match.'; return; } try { await api('/api/password/setup', { method:'POST', body:JSON.stringify({ password }) }); $('#auth-error').textContent = 'Password saved. Unlocking…'; await api('/api/auth', { method:'POST', body:JSON.stringify({ password }) }); $('#password-setup').reset(); await init(); } catch (error) { $('#auth-error').textContent = error.message; } });
@@ -1589,23 +1594,23 @@ $('#connect-dialog').addEventListener('click', e => { if (e.target === e.current
 // The phone bar's agent picker mirrors the main composer's harness list (same readiness, "Auto" for Laya).
 function syncPhoneHarness() {
   const source = $('#harness-select'), picker = $('#phone-harness'), current = picker.value || 'auto';
-  setOptions(picker, [...source.options].map(o => `<option value="${escapeHtml(o.value)}"${o.disabled ? ' disabled' : ''}>${o.value === 'auto' ? '✦ Auto' : escapeHtml(o.textContent)}</option>`).join(''));
+  setOptions(picker, [...source.options].map(o => `<option value="${escapeHtml(o.value)}"${o.disabled ? ' disabled' : ''}>${o.value === 'auto' ? '✦ Auto' : escapeHtml(o.textContent)}</option>`).join('') + '<option value="team">Team</option>');
   picker.value = [...picker.options].some(o => o.value === current && !o.disabled) ? current : 'auto';
   syncPhoneModel();
 }
 // The phone's model picker: shown once an agent is picked, listing that agent's models from Settings.
 function syncPhoneModel() {
   const harness = $('#phone-harness').value, picker = $('#phone-model'), current = picker.value;
-  setOptions(picker, '<option value="">✦ Model</option>' + (harness === 'auto' ? '' : modelOptions(harness)));
+  setOptions(picker, '<option value="">✦ Model</option>' + (['auto', 'team'].includes(harness) ? '' : modelOptions(harness)));
   picker.value = [...picker.options].some(o => o.value === current) ? current : '';
   picker.classList.toggle('hidden', picker.options.length < 2);
-  $('#phone-perms').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity', 'kimi'].includes(harness));
+  $('#phone-perms').classList.toggle('hidden', !['auto', 'claude', 'codex', 'antigravity', 'kimi', 'team'].includes(harness));
 }
 $('#phone-harness').addEventListener('change', syncPhoneModel);
 async function sendPhoneMessage() {
   const box = $('#phone-message-input'), text = box.value;
   if (!text.trim() && !attached.phone.length) return;
-  $('#harness-select').value = $('#phone-harness').value; renderModelChoices(); $('#model-select').value = $('#phone-model').value; $('#skip-permissions').checked = $('#phone-perms').value === 'skip';
+  $('#harness-select').value = $('#phone-harness').value === 'team' ? 'auto' : $('#phone-harness').value; renderModelChoices(); $('#model-select').value = $('#phone-model').value; $('#skip-permissions').checked = $('#phone-perms').value === 'skip';
   const project = $('#phone-project').value, workspace = $('#phone-workspace').value.trim();
   if (project === '__new__' && !workspace) { $('#phone-workspace').focus(); return showFeedback('Name the new workspace first.'); }
   $('#project-select').value = project; $('#new-workspace').value = project === '__new__' ? workspace : ''; toggleNewWorkspace();
@@ -1687,10 +1692,11 @@ function renderComparePicker() {
   if (state.compareHarnesses.size < 2 && ready.length >= 2) {
     for (const h of ready) { state.compareHarnesses.add(h); if (state.compareHarnesses.size >= 2) break; }
   }
-  const isCompare = state.composerMode === 'compare';
+  const isCompare = state.composerMode !== 'single';
   picker.classList.toggle('hidden', !isCompare);
   $('#harness-select')?.closest('.select-wrap')?.classList.toggle('hidden', isCompare);
   $('#model-select')?.closest('.select-wrap')?.classList.toggle('hidden', isCompare);
+  if (state.composerMode === 'team') return renderTeamPicker(picker);
   if (isCompare) {
     picker.innerHTML = ready.length < 2
       ? '<span class="compare-picker-label">Need at least 2 ready harnesses to compare side-by-side.</span>'
@@ -1767,6 +1773,7 @@ document.addEventListener('click', async e => {
   } catch (error) { showFeedback(error.message); planBtn.disabled = false; }
 });
 $('#compare-picker')?.addEventListener('change', e => {
+  if (state.composerMode === 'team') return changeTeam(e.target);
   if (e.target.type !== 'checkbox') return;
   if (e.target.checked) { if (state.compareHarnesses.size >= 4) { e.target.checked = false; return showFeedback('Compare up to 4 harnesses at once.'); } state.compareHarnesses.add(e.target.value); }
   else state.compareHarnesses.delete(e.target.value);
@@ -1807,7 +1814,7 @@ async function openComparison(id, silent = false) {
   try {
     const { comparison } = await api(`/api/comparisons/${encodeURIComponent(id)}`);
     if (silent && state.selectedComparison !== id) return;
-    state.selectedComparison = id; state.selectedSession = null; state.selectedTask = null; state.login = null;
+    state.selectedComparison = id; state.selectedTeam = null; state.selectedSession = null; state.selectedTask = null; state.login = null;
     $('#end-session').classList.add('hidden'); $('#drawer-voice-btn')?.classList.add('hidden'); $('#hide-session').classList.add('hidden'); $('#open-talk').classList.add('hidden');
     $('#followup-permissions').classList.add('hidden'); $('#drawer-tabs').classList.add('hidden'); $('.drawer-composer').classList.add('hidden');
     $('#detail-drawer').classList.remove('login-mode');
@@ -1845,6 +1852,92 @@ async function pickComparisonWinner(compId, taskId) {
     else openComparison(compId);
   } catch (error) { showFeedback(error.message); }
 }
+
+// Teams: Claude, Kimi and Perplexity on one task. The lead hands out the work, and any member can ask another.
+const teamMembers = { claude:'Claude', kimi:'Kimi', perplexity:'Perplexity' };
+const memberReady = m => state.health[m === 'kimi' ? 'kimi' : 'claude']?.state === 'ready';
+function renderTeamPicker(picker) {
+  const { members, lead } = state.team;
+  picker.innerHTML = `<span class="compare-picker-label">Who works on it</span>${Object.entries(teamMembers).map(([m, name]) => `<label class="compare-chip"><input type="checkbox" value="${m}"${members.has(m) ? ' checked' : ''}>${symbol(m)} ${name}${memberReady(m) ? '' : ' · not ready'}</label>`).join('')}
+    <label class="compare-chip">Lead <select id="team-lead" aria-label="Team lead">${[...members].map(m => `<option value="${m}"${m === lead ? ' selected' : ''}>${teamMembers[m]}</option>`).join('')}</select></label>
+    <p class="team-note">The lead splits the work and hands it out. You can also say who does what in your message. ${members.has('kimi') && !$('#skip-permissions').checked ? '<b>Kimi needs Skip perms switched on.</b> ' : ''}Members run in the background, without windows. Perplexity searches through your Claude account.</p>`;
+  $('#send-button').innerHTML = `Start team of ${members.size} <span>↗</span>`;
+}
+function changeTeam(input) {
+  const { members } = state.team;
+  if (input.id === 'team-lead') state.team.lead = input.value;
+  else if (input.checked) members.add(input.value);
+  else if (members.size <= 2) showFeedback('A team needs at least 2 members.');
+  else { members.delete(input.value); if (state.team.lead === input.value) state.team.lead = [...members][0]; }
+  renderComparePicker();
+}
+$('#skip-permissions').addEventListener('change', () => { if (state.composerMode === 'team') renderComparePicker(); });
+async function sendTeam(prompt, from = 'new') {
+  const files = attached[from];
+  if (files.some(f => f.status === 'uploading')) { showFeedback('Wait for the files to finish uploading.'); return false; }
+  if (!prompt.trim()) return false;
+  const button = $('#send-button'); button.disabled = true;
+  try {
+    if (files.some(f => f.status === 'failed')) throw new Error('Remove the files that failed to upload, then send again.');
+    const project = $('#project-select').value;
+    const { team } = await api('/api/teams', { method:'POST', body:JSON.stringify({
+      prompt, lead:state.team.lead, members:[...state.team.members], mode:state.runMode,
+      cwd:project === '__new__' ? '' : project, newWorkspace:project === '__new__' ? $('#new-workspace').value : '',
+      skipPermissions:$('#skip-permissions').checked, attachments:files.map(f => f.id),
+    }), timeout:60000 });
+    attached[from] = []; renderAttachments(from); if (from === 'new') $('#prompt').value = ''; $('#new-workspace').value = '';
+    showFeedback(`${teamMembers[team.lead]} leads the team.`);
+    await refresh(); openTeam(team.id);
+    return true;
+  } catch (error) { showFeedback(error.message); return false; }
+  finally { button.disabled = false; }
+}
+function renderTeams() {
+  const box = $('#team-strip'), recent = (state.teams || []).filter(t => t.status === 'working' || Date.now() - Date.parse(t.createdAt) < 86400000).slice(0, 4);
+  const html = recent.length ? `<div class="talk-head"><h3>Teams</h3><p>Agents working on one task together. Tap to follow them.</p></div>${recent.map(t => `<button class="talk-row ${t.status === 'working' ? 'is-open' : ''}" data-team="${escapeHtml(t.id)}" type="button"><div class="talk-ends"><b>${escapeHtml(projectName(t.cwd))}</b><span class="talk-state">${escapeHtml(t.status)}</span><span class="time">${relative(t.createdAt)}</span></div><div class="talk-said">${escapeHtml(t.title)}</div><div class="compare-badges">${teamPills(t)}</div></button>`).join('')}` : '';
+  const print = fingerprint(html);
+  if (box.dataset.print !== print) { box.innerHTML = html; box.dataset.print = print; box.classList.toggle('hidden', !html); }
+}
+const teamPills = team => team.members.map(m => `<span class="compare-pill${m.status === 'running' ? ' running' : ''}">${symbol(m.member)} ${escapeHtml(m.name)}${m.member === team.lead ? ' · lead' : ''} · ${escapeHtml(m.status)}</span>`).join('');
+async function openTeam(id, silent = false) {
+  try {
+    const { team } = await api(`/api/teams/${encodeURIComponent(id)}`);
+    if (silent && state.selectedTeam !== id) return;
+    state.selectedTeam = id; state.selectedComparison = null; state.selectedSession = null; state.selectedTask = null; state.login = null;
+    for (const hidden of ['#end-session', '#drawer-voice-btn', '#hide-session', '#open-talk', '#followup-permissions', '#drawer-tabs', '.drawer-composer']) $(hidden)?.classList.add('hidden');
+    $('#detail-drawer').classList.remove('login-mode');
+    showPane('conversation');
+    $('#detail-drawer').classList.add('wide');
+    $('#drawer-harness').innerHTML = `${symbol(team.lead)} <span>TEAM · ${escapeHtml(team.status.toUpperCase())}</span>`;
+    const said = { answered:'answered', failed:'no answer', sending:'working', waiting:'working' };
+    // Each message between members sits under the turn it belongs to.
+    const talk = (from, to) => team.messages.filter(x => x.createdAt >= from && (!to || x.createdAt < to)).map(x => `<details data-talk="${escapeHtml(x.id)}"><summary>${symbol(x.from)} ${escapeHtml(teamMembers[x.from])} <span class="talk-arrow">→</span> ${symbol(x.to)} ${escapeHtml(teamMembers[x.to])}<span class="talk-state ${escapeHtml(x.status)}">${said[x.status] || ''}</span><span class="team-said">${escapeHtml(x.message.slice(0, 160))}</span></summary><div class="team-ask">${escapeHtml(x.message)}</div>${x.reply ? `<div class="md">${renderMarkdown(x.reply)}</div>` : x.error ? `<div class="talk-reply failed">${escapeHtml(x.error)}</div>` : ''}</details>`).join('');
+    const turns = team.turns.map((t, i) => `<div class="message user"><div class="message-label">YOU</div><div class="message-body">${escapeHtml(t.said)}</div></div><div class="team-talk">${talk(t.at, team.turns[i + 1]?.at)}</div><div class="message assistant"><div class="message-label">${escapeHtml(teamMembers[team.lead].toUpperCase())} · LEAD</div><div class="message-body md">${t.output ? renderMarkdown(t.output) : escapeHtml(t.error || (t.status === 'running' ? 'Working on it…' : `The turn was ${t.status}.`))}</div></div>`).join('');
+    const sessions = team.members.filter(m => m.sessionId && m.status !== 'running').map(m => `<button class="pill" type="button" data-session="${escapeHtml(m.sessionId)}">${escapeHtml(m.name)}'s session ↗</button>`).join('');
+    const working = team.status === 'working';
+    const open = [...$('#drawer-content').querySelectorAll('details[open]')].map(d => d.dataset.talk), box = $('#team-prompt'), draft = box?.value || '', typing = box && document.activeElement === box;
+    const drawn = setDrawerContent(`<header class="chat-head"><h2 class="drawer-title">${escapeHtml(projectName(team.cwd))}</h2><p class="chat-topic">${escapeHtml(team.title)}</p><div class="drawer-path">${escapeHtml(team.branch || team.cwd)}</div><div class="compare-badges">${teamPills(team)}</div></header>${turns}<div class="team-form">${working ? `<button class="pill" type="button" data-stop-team="${escapeHtml(id)}">Stop team</button>` : `<textarea id="team-prompt" rows="2" placeholder="Message ${escapeHtml(teamMembers[team.lead])}, the lead"></textarea><button class="send-button" type="button" data-message-team="${escapeHtml(id)}">Send ↗</button>`}</div>${sessions ? `<div class="compare-card-actions">${sessions}</div>` : ''}`, !silent);
+    if (drawn && silent) {
+      for (const d of $('#drawer-content').querySelectorAll('details')) d.open = open.includes(d.dataset.talk);
+      if ($('#team-prompt')) { $('#team-prompt').value = draft; if (typing) $('#team-prompt').focus(); }
+    }
+    if (!silent) openDrawer();
+  } catch (error) { if (!silent) showFeedback(error.message); }
+}
+document.addEventListener('click', async e => {
+  const row = e.target.closest('[data-team]');
+  if (row) return openTeam(row.dataset.team);
+  const button = e.target.closest('[data-stop-team], [data-message-team]');
+  if (!button) return;
+  const { stopTeam, messageTeam } = button.dataset, prompt = $('#team-prompt')?.value.trim();
+  if (messageTeam && !prompt) return $('#team-prompt').focus();
+  button.disabled = true;
+  try {
+    await api(`/api/teams/${encodeURIComponent(stopTeam || messageTeam)}/${stopTeam ? 'stop' : 'message'}`, { method:'POST', body:JSON.stringify({ prompt }) });
+    if (messageTeam) $('#team-prompt').value = '';
+    await refresh();
+  } catch (error) { showFeedback(error.message); button.disabled = false; }
+});
 
 // GitHub Issue picker: pick an open issue in the selected project to populate the New Session prompt.
 $('#pick-issue-btn')?.addEventListener('click', async () => {
@@ -2277,7 +2370,7 @@ async function sendVoiceTranscript() {
     } else {
       const mobile = matchMedia('(max-width: 700px)').matches;
       if (mobile) {
-        $('#harness-select').value = $('#phone-harness').value;
+        $('#harness-select').value = $('#phone-harness').value === 'team' ? 'auto' : $('#phone-harness').value;
         renderModelChoices();
         $('#model-select').value = $('#phone-model').value;
         $('#skip-permissions').checked = $('#phone-perms').value === 'skip';

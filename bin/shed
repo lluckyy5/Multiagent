@@ -3,6 +3,7 @@
 //   shed sessions                     the open sessions, and which one is you
 //   shed ask <session id> "message"   sends the message, waits for the answer and prints it
 //   shed reply <exchange id>          keeps waiting for an answer that had not come yet
+// On a team (server/team.js) the id is a member's name: shed ask kimi "message"
 // Shed works out which session is asking from this process's parents, so only agents running on this PC can use it.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.LAYA_DATA_DIR || process.env.JEV_DATA_DIR || path.join(root, '.jev-data');
-const usage = 'Usage:\n  shed sessions\n  shed ask <session id> "message" [--wait seconds]\n  shed reply <exchange id> [--wait seconds]';
+const usage = 'Usage:\n  shed sessions\n  shed ask <session id or team member> "message" [--wait seconds]\n  shed reply <exchange id> [--wait seconds]';
 
 function fail(message, code = 1) { process.stderr.write(`${message}\n`); process.exit(code); }
 let agent;
@@ -20,7 +21,7 @@ catch { fail('Shed is not running on this PC (no agent.json in its data folder).
 async function call(method, route, payload) {
   let res;
   try {
-    res = await fetch(`http://127.0.0.1:${agent.port}${route}`, { method, headers:{ Authorization:`Bearer ${agent.key}`, 'Content-Type':'application/json' }, body:payload ? JSON.stringify({ ...payload, pid:process.pid, cwd:process.cwd() }) : undefined, signal:AbortSignal.timeout(20000) });
+    res = await fetch(`http://127.0.0.1:${agent.port}${route}`, { method, headers:{ Authorization:`Bearer ${agent.key}`, 'Content-Type':'application/json' }, body:payload ? JSON.stringify({ ...payload, pid:process.pid, cwd:process.cwd(), team:process.env.SHED_TEAM }) : undefined, signal:AbortSignal.timeout(20000) });
   } catch (error) { fail(`Could not reach Shed: ${error.message}. If you run in a sandbox without network access, ask to run this command outside it.`); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) fail(data.error || `Shed answered ${res.status}.`);
