@@ -1266,6 +1266,8 @@ function startTask(input, route, modelDecision, requestedCwd = '') {
       saveTasks();
     });
     child.on('error', err => { updateTask(task, { status: 'failed', error: err.message, updatedAt: new Date().toISOString() }); active.delete(task.id); });
+    // A program that the agent started can outlive a stop and hold the output open, and 'close' would wait for it.
+    child.on('exit', () => { if (task.status === 'cancelling') { child.stdout.destroy(); child.stderr.destroy(); } });
     child.on('close', code => {
       if (pending.trim()) acceptLine(pending);
       if (harness === 'kimi' && code !== 0 && task.status !== 'cancelling') task.error = (task.error + progress).trim();

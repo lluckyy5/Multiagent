@@ -19,6 +19,7 @@ test('a team: the lead asks the others, they ask each other, and only members wi
   fs.writeFileSync(path.join(home, '.kimi-code', 'credentials', 'fixture.json'), '{}');
   const shed = `node "${posix(path.resolve('bin/shed'))}"`;
   // Both fakes find out who they are from SHED_TEAM, as the real `shed` does.
+  // The background sleep outlives a stop and keeps the output open, as a program that an agent started can.
   fakeCli(bin, 'claude', `#!/bin/sh
 if [ "$1" = "--version" ]; then echo fixture; exit 0; fi
 if [ "$1" = "auth" ]; then echo '{"loggedIn":true}'; exit 0; fi
@@ -27,7 +28,7 @@ printf '%s\\n' "$@" >> "${posix(log)}/$who"
 if [ "$who" = perplexity ]; then
   echo '{"type":"result","result":"Two tides a day (source: tides.example)","session_id":"p-1"}'; exit 0
 fi
-case "$2" in *"wait here"*) sleep 4;; *"second message"*) ;; *)
+case "$2" in *"wait here"*) (cd / && sleep 45 &); echo started > "${posix(log)}/waiting"; sleep 4;; *"second message"*) ;; *)
   ${shed} ask kimi 'Write the "tide" table' > "${posix(log)}/answer" 2>&1
   ${shed} ask gemini hello > "${posix(log)}/stranger" 2>&1;;
 esac
@@ -88,7 +89,7 @@ echo '{"role":"meta","type":"session.resume_hint","session_id":"k-1"}'
     assert.match(read('kimi'), /PLAN MODE/, 'the members only plan too');
 
     const slow = await call('/api/teams', { ...ask, prompt:'wait here', members:['claude', 'perplexity'], skipPermissions:false });
-    await until(async () => (await call(`/api/teams/${slow.team.id}`)).team.status === 'working', 'the team to start');
+    await until(async () => fs.existsSync(path.join(log, 'waiting')), 'the lead to start');
     assert.equal((await call(`/api/teams/${slow.team.id}/message`, { prompt:'more' })).status, 409);
     await call(`/api/teams/${slow.team.id}/stop`, {});
     assert.equal((await ended(slow.team.id)).status, 'cancelled');
