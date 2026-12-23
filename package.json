@@ -9,8 +9,8 @@
     "start": "node server/index.js",
     "tunnel": "node server/tunnel.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test",
-    "test:latency": "node --test test/latency.test.js",
+    "test": "node --test && node --test bench/latency.js",
+    "test:latency": "node --test bench/latency.js",
     "bench": "node bench/live.mjs"
   },
   "engines": {

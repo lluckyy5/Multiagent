@@ -1298,6 +1298,7 @@ function meInfo(req) {
 }
 // Static files are kept in memory with an ETag and ready-compressed copies (rebuilt when a file changes on disk), so a
 // phone that already has the app gets a 304 with no body, and one that doesn't gets a small download.
+// Quality 5: the best quality saves only 5 KB on the largest file, and holds the whole server for seconds at each start.
 const staticCache = new Map();
 function staticEntry(file) {
   let stat;
@@ -1310,7 +1311,7 @@ function staticEntry(file) {
   // The page says which version of Shed it is, so a copy cached on the phone knows when it is out of date.
   if (file === path.join(publicDir, 'index.html')) data = Buffer.from(data.toString('utf8').replace('<head>', `<head><meta name="shed-version" content="${appVersion}">`));
   const entry = { mtime:stat.mtimeMs, size:stat.size, data, etag:`"${crypto.createHash('sha1').update(data).digest('base64url').slice(0, 20)}"`,
-    br:text ? zlib.brotliCompressSync(data, { params:{ [zlib.constants.BROTLI_PARAM_QUALITY]:11 } }) : null, gzip:text ? zlib.gzipSync(data, { level:9 }) : null };
+    br:text ? zlib.brotliCompressSync(data, { params:{ [zlib.constants.BROTLI_PARAM_QUALITY]:5 } }) : null, gzip:text ? zlib.gzipSync(data, { level:9 }) : null };
   staticCache.set(file, entry);
   return entry;
 }

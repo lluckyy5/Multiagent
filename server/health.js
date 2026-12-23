@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { which, spawnCommand, killTree } from './platform.js';
+import { Worker, SHARE_ENV } from 'node:worker_threads';
+import { which } from './platform.js';
 import { harnesses, cliCommand, parseAntigravityModels, setAntigravityCatalog, kimiHome } from './models.js';
 
 export const harnessNames = harnesses;
@@ -14,19 +15,12 @@ let checkedAt = 0;
 let pending;
 let snapshot = Object.fromEntries(harnessNames.map(name => [name, { installed:false, state:'checking', detail:'Checking the CLI', checkedAt:null }]));
 
-function run(command, args, timeoutMs = 5000) {
+// A busy PC can need many seconds to answer; giving up early would show a signed-in agent as signed out.
+function run(command, args, timeoutMs = 20000) {
   return new Promise(resolve => {
-    let output = '', stdout = '';
-    let settled = false;
-    let child;
-    const finish = result => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
-    try { child = spawnCommand(command, args, { env:{ ...process.env, NO_COLOR:'1', CI:'1' }, stdio:['ignore','pipe','pipe'] }); }
-    catch (error) { return resolve({ ok:false, output:error.message, stdout:'' }); }
-    const timer = setTimeout(() => { killTree(child.pid); finish({ ok:false, output:'The CLI did not respond in time.', stdout:stdout.trim() }); }, timeoutMs);
-    child.stdout.on('data', chunk => { const s = chunk.toString(); stdout = (stdout + s).slice(-8000); output = (output + s).slice(-8000); });
-    child.stderr.on('data', chunk => { output = (output + chunk.toString()).slice(-8000); });
-    child.on('error', error => finish({ ok:false, output:error.message, stdout:'' }));
-    child.on('close', code => finish({ ok:code === 0, output:output.trim(), stdout:stdout.trim() }));
+    const failed = error => resolve({ ok:false, output:error?.message || 'The CLI check stopped.', stdout:'' });
+    const worker = new Worker(new URL('./health-run.js', import.meta.url), { workerData:{ command, args, timeoutMs }, env:SHARE_ENV });
+    worker.once('message', resolve); worker.once('error', failed); worker.once('exit', () => failed());
   });
 }
 
