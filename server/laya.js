@@ -1,4 +1,4 @@
-import { Laya } from '@receptron/laya';
+import { Worker } from 'node:worker_threads';
 import { rankSessions, chooseRoute } from './router.js';
 
 let enginePromise;
@@ -11,11 +11,33 @@ export function layaStatus() {
   return { ready:engineState === 'ready', state:engineState, model:'laya', error:engineError };
 }
 
+// Starts the model's thread (laya-run.js). If the thread ends, open questions fail and the next one starts it again.
+export function startEngine(file = new URL('./laya-run.js', import.meta.url)) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(file), waiting = new Map();
+    let next = 0;
+    const engine = { systemOne:(...args) => new Promise((done, fail) => { waiting.set(++next, { done, fail }); worker.postMessage({ id:next, args }); }) };
+    const ended = error => {
+      reject(error);
+      for (const { fail } of waiting.values()) fail(error);
+      waiting.clear();
+      if (engineState === 'ready') { enginePromise = undefined; engineState = 'error'; engineError = error.message; }
+    };
+    worker.on('message', ({ ready, id, data, error }) => {
+      if (ready) return resolve(engine);
+      const question = waiting.get(id); waiting.delete(id);
+      if (error) question?.fail(new Error(error)); else question?.done(data);
+    });
+    worker.on('error', ended);
+    worker.on('exit', () => ended(new Error('The Laya model stopped.')));
+  });
+}
+
 export function getLaya() {
   if (switchedOff) return Promise.reject(new Error('switched off on this PC (SHED_LAYA=0)'));
   if (!enginePromise) {
     engineState = 'loading';
-    enginePromise = Laya.load().then(engine => {
+    enginePromise = startEngine().then(engine => {
       engineState = 'ready';
       engineError = '';
       return engine;

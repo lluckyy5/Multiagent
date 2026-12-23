@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decideRoute, decideFollowup, decideModel, probeLaya, sessionModel } from '../server/laya.js';
+import { decideRoute, decideFollowup, decideModel, probeLaya, sessionModel, startEngine } from '../server/laya.js';
 
 const sessions = [
   { id:'codex:one', nativeId:'one', harness:'codex', title:'Lunar dashboard', lastPrompt:'Add moon charts', cwd:'/tmp/lunar', updatedAt:new Date().toISOString() },
@@ -125,4 +125,15 @@ test('an unsure model choice keeps the session on its current model', async () =
   const switched = await decideModel('Rename a variable', 'claude', config, { session, engine:engine('model_0') });
   assert.equal(switched.model, 'sonnet');
   assert.match(switched.reason, /switched this session from Opus to Sonnet/);
+});
+
+test('the model thread returns answers and errors, and a thread that ends leaves no question open', async () => {
+  const script = `import { parentPort } from 'node:worker_threads';
+    parentPort.on('message', ({ id, args }) => { if (args[0] === 'end') process.exit(); parentPort.postMessage(args[0] === 'bad' ? { id, error:'no' } : { id, data:args }); });
+    parentPort.postMessage({ ready:true });`;
+  const model = await startEngine(new URL(`data:text/javascript,${encodeURIComponent(script)}`));
+  assert.deepEqual(await Promise.all([model.systemOne('a', 1), model.systemOne('b', 2)]), [['a', 1], ['b', 2]]);
+  await assert.rejects(model.systemOne('bad'), /no/);
+  await assert.rejects(model.systemOne('end'), /stopped/);
+  await assert.rejects(startEngine(new URL('data:text/javascript,throw new Error("no model")')), /no model/);
 });

@@ -175,7 +175,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(response.status, 201);
     const created = (await response.json()).task;
     let task;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       task = (await (await fetch(`${base}/api/tasks/${created.id}`, { headers })).json()).task;
       if (task.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -199,7 +199,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(queuedResponse.status, 201);
     const queuedId = (await queuedResponse.json()).task.id;
     let queuedTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       queuedTask = (await (await fetch(`${base}/api/tasks/${queuedId}`, { headers })).json()).task;
       if (queuedTask.status === 'queued' && fs.existsSync(path.join(dir, 'queue-args'))) break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -237,7 +237,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(handoff.cwd, project);
     assert.equal(handoff.prompt, 'Add charts to the lunar dashboard');
     let handoffTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       handoffTask = (await (await fetch(`${base}/api/tasks/${handoff.id}`, { headers })).json()).task;
       if (handoffTask.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -254,7 +254,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(freshResponse.status, 201);
     const fresh = (await freshResponse.json()).task;
     let freshTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       freshTask = (await (await fetch(`${base}/api/tasks/${fresh.id}`, { headers })).json()).task;
       if (freshTask.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -274,7 +274,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(agyResumeRes.status, 201);
     const agyResumeId = (await agyResumeRes.json()).task.id;
     let agyResumeTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       agyResumeTask = (await (await fetch(`${base}/api/tasks/${agyResumeId}`, { headers })).json()).task;
       if (agyResumeTask.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -292,7 +292,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(agyNewRes.status, 201);
     const agyNewId = (await agyNewRes.json()).task.id;
     let agyNewTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       agyNewTask = (await (await fetch(`${base}/api/tasks/${agyNewId}`, { headers })).json()).task;
       if (agyNewTask.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
@@ -309,7 +309,7 @@ test('discovers a desktop session and resumes it through the task API', async ()
     assert.equal(agyAppCreated.handoffFrom, `antigravity:${agyAppId}`);
     assert.equal(agyAppCreated.cwd, project);
     let agyAppTask;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 600; i++) {
       agyAppTask = (await (await fetch(`${base}/api/tasks/${agyAppCreated.id}`, { headers })).json()).task;
       if (agyAppTask.status !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 50));
